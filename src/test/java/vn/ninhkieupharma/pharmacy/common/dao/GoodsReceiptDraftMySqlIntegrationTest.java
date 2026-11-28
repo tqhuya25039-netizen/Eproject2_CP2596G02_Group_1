@@ -15,13 +15,14 @@ import java.util.List;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @EnabledIfEnvironmentVariable(named = MySqlTestSchema.ENABLED_ENV, matches = "true")
 class GoodsReceiptDraftMySqlIntegrationTest {
     @Test
-    void draftsCanBeEditedOrCancelledAndConfirmationAppliesStockAndLocksTheReceipt() throws Exception {
+    void draftsCanBeEditedAndDeletedOnCancelWhileConfirmationAppliesStockAndLocksReceipt() throws Exception {
         try (MySqlTestSchema schema = MySqlTestSchema.withCurrentSchema()) {
             schema.runInChild(ReceiptDraftScenario.class);
         }
@@ -69,14 +70,11 @@ class GoodsReceiptDraftMySqlIntegrationTest {
             var cancellable = staffDao.createGoodsReceiptDraft(staffId,
                     request(supplierId, productId, locationId, cancelledBatchCode, "1"));
             staffDao.cancelGoodsReceiptDraft(staffId, cancellable.id());
-            assertEquals("CANCELLED", receiptStatus(cancellable.id()));
-            assertEquals("Đã hủy", staffDao.findAll("UC-12").stream()
-                    .filter(row -> row.id().equals(cancellable.id()))
-                    .findFirst()
-                    .orElseThrow()
-                    .values()
-                    .get(4));
-            assertEquals(1, staffDao.findGoodsReceiptDetails(cancellable.id()).size());
+            assertFalse(receiptExists(cancellable.id()));
+            assertTrue(staffDao.findAll("UC-12").stream()
+                    .noneMatch(row -> row.id().equals(cancellable.id())));
+            assertEquals(0, draftLineCount(cancellable.id()));
+            assertEquals(0, staffDao.findGoodsReceiptDetails(cancellable.id()).size());
             assertTrue(inventoryQuantity(productId, locationId, cancelledBatchCode).signum() == 0);
             assertThrows(IllegalArgumentException.class,
                     () -> staffDao.findGoodsReceiptDraft(cancellable.id()));
@@ -122,16 +120,25 @@ class GoodsReceiptDraftMySqlIntegrationTest {
             }
         }
 
-        private static String receiptStatus(UUID receiptId) throws Exception {
+        private static boolean receiptExists(UUID receiptId) throws Exception {
             try (Connection connection = DatabaseConnection.getConnection();
                  PreparedStatement statement = connection.prepareStatement(
-                         "SELECT status FROM goods_receipts WHERE receipt_id = ?")) {
+                         "SELECT 1 FROM goods_receipts WHERE receipt_id = ?")) {
                 statement.setLong(1, receiptId.getLeastSignificantBits());
                 try (ResultSet resultSet = statement.executeQuery()) {
-                    if (!resultSet.next()) {
-                        throw new IllegalStateException("The cancelled receipt disappeared.");
-                    }
-                    return resultSet.getString(1);
+                    return resultSet.next();
+                }
+            }
+        }
+
+        private static int draftLineCount(UUID receiptId) throws Exception {
+            try (Connection connection = DatabaseConnection.getConnection();
+                 PreparedStatement statement = connection.prepareStatement(
+                         "SELECT COUNT(*) FROM goods_receipt_draft_items WHERE receipt_id = ?")) {
+                statement.setLong(1, receiptId.getLeastSignificantBits());
+                try (ResultSet resultSet = statement.executeQuery()) {
+                    resultSet.next();
+                    return resultSet.getInt(1);
                 }
             }
         }

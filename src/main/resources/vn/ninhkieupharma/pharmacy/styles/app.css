@@ -474,6 +474,14 @@
     -fx-font-weight: bold;
 }
 
+.stocktake-detail-table .table-cell {
+    -fx-padding: 7px 10px;
+}
+
+.stocktake-detail-table .column-header .label {
+    -fx-padding: 0 8px;
+}
+
 .table-empty-state {
     -fx-text-fill: #94A3B8;
     -fx-alignment: center;

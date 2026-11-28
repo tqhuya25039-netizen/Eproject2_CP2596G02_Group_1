@@ -362,8 +362,7 @@ public class PageRenderer {
             workflowStatusFilter = new ComboBox<>(FXCollections.observableArrayList(
                     Localization.text("Tất cả trạng thái"),
                     Localization.text("Chưa xác nhận"),
-                    Localization.text("Đã xác nhận"),
-                    Localization.text("Đã hủy")));
+                    Localization.text("Đã xác nhận")));
             workflowStatusFilter.getSelectionModel().selectFirst();
         }
         Node filters = null;
@@ -2762,7 +2761,7 @@ public class PageRenderer {
         alert.setTitle(Localization.text("Hủy phiếu nhập"));
         alert.setHeaderText(receipt.values().get(0));
         alert.setContentText(Localization.text(
-                "Phiếu chưa xác nhận sẽ được chuyển sang trạng thái đã hủy và vẫn được lưu trong lịch sử. Tồn kho không thay đổi."));
+                "Phiếu nháp và các dòng hàng sẽ bị xóa vĩnh viễn. Tồn kho không thay đổi."));
         alert.getButtonTypes().setAll(ButtonType.CANCEL, ButtonType.OK);
         return alert.showAndWait().filter(ButtonType.OK::equals).isPresent();
     }
@@ -2782,7 +2781,7 @@ public class PageRenderer {
         alert.setTitle(Localization.text("Hủy phiên kiểm kê"));
         alert.setHeaderText(stocktake.values().get(0));
         alert.setContentText(Localization.text(
-                "Phiên chưa xác nhận sẽ được chuyển sang trạng thái đã hủy và vẫn được lưu trong lịch sử. Tồn kho không thay đổi."));
+                "Phiên kiểm kê nháp và các dòng kiểm kê sẽ bị xóa vĩnh viễn. Tồn kho không thay đổi."));
         alert.getButtonTypes().setAll(ButtonType.CANCEL, ButtonType.OK);
         return alert.showAndWait().filter(ButtonType.OK::equals).isPresent();
     }
@@ -2892,6 +2891,7 @@ public class PageRenderer {
         dialog.getDialogPane().setPrefWidth(1040);
 
         GridPane summary = new GridPane();
+        summary.setPadding(new Insets(8, 12, 8, 12));
         summary.setHgap(18);
         summary.setVgap(8);
         addCustomerField(summary, 0, "Ngày kiểm kê", new Label(stocktake.values().get(2)));
@@ -2907,6 +2907,7 @@ public class PageRenderer {
 
         TableView<InventoryWorkflowDAO.StocktakeDetail> table = new TableView<>();
         table.getStyleClass().add("data-table");
+        table.getStyleClass().add("stocktake-detail-table");
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
         table.setItems(FXCollections.observableArrayList(details.items()));
         table.setPrefHeight(Math.min(420, 90 + details.items().size() * 42));
@@ -2930,7 +2931,7 @@ public class PageRenderer {
         emptyState.getStyleClass().add("table-empty-state");
         table.setPlaceholder(emptyState);
 
-        VBox content = new VBox(12, summary, table);
+        VBox content = new VBox(18, summary, table);
         content.setPadding(new Insets(12, 0, 8, 0));
         dialog.getDialogPane().setContent(content);
         dialog.showAndWait();
@@ -2948,8 +2949,9 @@ public class PageRenderer {
         dialog.getDialogPane().setPrefWidth(720);
 
         GridPane fields = new GridPane();
+        fields.setPadding(new Insets(8, 12, 8, 12));
         fields.setHgap(16);
-        fields.setVgap(12);
+        fields.setVgap(16);
         addCustomerField(fields, 0, "Thời điểm", new Label(Localization.text(values.get(0))));
         addCustomerField(fields, 1, "Sản phẩm / lô", new Label(Localization.text(values.get(1))));
         addCustomerField(fields, 2, "Loại biến động",
@@ -3055,8 +3057,11 @@ public class PageRenderer {
         lineScroll.setPrefViewportHeight(260);
         List<ReceiptLineInput> lines = new ArrayList<>();
         Button addLine = new Button(Localization.text("Thêm mặt hàng"));
-        addLine.getStyleClass().add("button-secondary");
+        addLine.getStyleClass().add("button-primary");
+        addLine.setMinSize(144, 42);
         addLine.setOnAction(event -> addReceiptLine(lines, lineRows, products));
+        HBox lineActions = new HBox(addLine);
+        lineActions.setAlignment(Pos.CENTER_RIGHT);
         if (initialDraft == null) {
             addReceiptLine(lines, lineRows, products);
         } else {
@@ -3073,8 +3078,8 @@ public class PageRenderer {
                                 : "Chỉnh sửa phiếu chưa xác nhận; tồn kho vẫn chưa thay đổi.")),
                 new Label(Localization.text(
                         "Mỗi dòng hàng ghi nhận sản phẩm, mã lô, hạn sử dụng, vị trí lưu kho, số lượng và giá nhập.")),
-                lineScroll,
-                addLine);
+                lineActions,
+                lineScroll);
         content.setPadding(new Insets(12, 16, 12, 16));
         dialog.getDialogPane().setContent(content);
 

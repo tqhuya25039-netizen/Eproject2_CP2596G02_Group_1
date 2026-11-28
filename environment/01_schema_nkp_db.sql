@@ -880,8 +880,7 @@ VALUES
     (1005, 'PN1005', 1004, 1002, '2025-12-04 15:03:00', 'RECEIVED', 'Nhập hàng thiết bị y tế'),
     (1006, 'PN1006', 1005, 1001, '2025-12-05 09:35:00', 'RECEIVED', 'Nhập khẩu trang và dung dịch'),
     (1007, 'PN1007', 1001, 1003, DATE_SUB(NOW(), INTERVAL 6 DAY), 'RECEIVED', 'Hai lô cùng mặt hàng để thử FEFO'),
-    (1008, 'PN1008', 1003, 1003, DATE_SUB(NOW(), INTERVAL 40 DAY), 'RECEIVED', 'Lô mẫu phục vụ báo cáo hết hạn'),
-    (1009, 'PN1009', 1004, 1002, DATE_SUB(NOW(), INTERVAL 2 DAY), 'CANCELLED', 'Hủy vì giao sai quy cách');
+    (1008, 'PN1008', 1003, 1003, DATE_SUB(NOW(), INTERVAL 40 DAY), 'RECEIVED', 'Lô mẫu phục vụ báo cáo hết hạn');
 
 INSERT INTO goods_receipt_items (receipt_id, batch_id, quantity, unit_cost)
 VALUES
@@ -1334,12 +1333,11 @@ JOIN inventory_batches batch
 JOIN employees employee ON employee.employee_id = sale.employee_id
 WHERE sale.sale_id BETWEEN 3001 AND 3100;
 
--- Kiem ke da chot co lech ton, phieu cho kiem va phieu da huy.
+-- Kiem ke da chot co lech ton va phieu cho kiem.
 INSERT INTO stocktakes (stocktake_id, location_id, stocktake_date, status, created_by, note)
 VALUES
     (1001, 1, '2026-11-24', 'COMPLETED', 2, 'Kiểm kê cuối ngày ở quầy A'),
-    (1002, 2, CURRENT_DATE(), 'DRAFT', 1003, 'Chờ đối chiếu số đếm tại kệ B'),
-    (1003, 1003, '2026-11-21', 'CANCELLED', 2, 'Dời lịch kiểm kê thiết bị');
+    (1002, 2, CURRENT_DATE(), 'DRAFT', 1003, 'Chờ đối chiếu số đếm tại kệ B');
 
 INSERT INTO stocktake_items (stocktake_id, batch_id, expected_quantity, counted_quantity, difference_quantity)
 SELECT 1001, batch_id, SUM(quantity_delta),

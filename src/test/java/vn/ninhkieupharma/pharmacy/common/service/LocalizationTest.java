@@ -68,6 +68,17 @@ class LocalizationTest {
             assertEquals("Stocktake adjustment KK-3",
                     Localization.inventoryMovementNoteText("Điều chỉnh từ phiên KK-3"));
             assertEquals("Damaged stock recorded", Localization.inventoryMovementNoteText("Ghi nhận hư hỏng"));
+            assertEquals("Confirming this receipt updates inventory. It cannot be edited or deleted afterward.",
+                    Localization.text("Xác nhận phiếu sẽ cập nhật tồn kho. Sau khi xác nhận, không thể sửa hoặc xóa phiếu."));
+            assertEquals("The draft receipt and its line items will be permanently deleted. Inventory will not change.",
+                    Localization.text("Phiếu nháp và các dòng hàng sẽ bị xóa vĩnh viễn. Tồn kho không thay đổi."));
+            assertEquals("The draft stocktake session and its count entries will be permanently deleted. Inventory will not change.",
+                    Localization.text("Phiên kiểm kê nháp và các dòng kiểm kê sẽ bị xóa vĩnh viễn. Tồn kho không thay đổi."));
+            assertEquals("Editing an unconfirmed receipt does not change inventory.",
+                    Localization.text("Chỉnh sửa phiếu chưa xác nhận; tồn kho vẫn chưa thay đổi."));
+            assertEquals("Edit Stocktake Session", Localization.text("Sửa phiên kiểm kê"));
+            assertEquals("Editing an unconfirmed session does not change inventory.",
+                    Localization.text("Chỉnh sửa phiên chưa xác nhận; tồn kho vẫn chưa thay đổi."));
             assertEquals("Quantity must be a valid number.",
                     Localization.text("Số lượng") + Localization.text(" phải là số hợp lệ."));
         } finally {

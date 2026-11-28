@@ -344,15 +344,14 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                            DATE_FORMAT(gr.received_at, '%Y-%m-%d'),
                            COUNT(DISTINCT gri.receipt_item_id) + COUNT(DISTINCT dri.draft_item_id),
                            CASE
-                               WHEN gr.status = 'CANCELLED' THEN 'Đã hủy'
                                WHEN gr.is_confirmed = 0 THEN 'Chưa xác nhận'
-                               WHEN gr.status = 'RECEIVED' THEN 'Đã xác nhận'
-                               ELSE 'Đã hủy'
+                               ELSE 'Đã xác nhận'
                            END
                     FROM goods_receipts gr
                     JOIN suppliers s ON s.supplier_id = gr.supplier_id
                     LEFT JOIN goods_receipt_items gri ON gri.receipt_id = gr.receipt_id
                     LEFT JOIN goods_receipt_draft_items dri ON dri.receipt_id = gr.receipt_id
+                    WHERE gr.status = 'RECEIVED'
                     GROUP BY gr.receipt_id, gr.receipt_code, s.supplier_name, gr.received_at,
                              gr.status, gr.is_confirmed
                     ORDER BY gr.received_at DESC
@@ -367,12 +366,12 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                            st.stocktake_date, COALESCE(SUM(si.difference_quantity), 0),
                            CASE st.status
                                WHEN 'DRAFT' THEN 'Chưa xác nhận'
-                               WHEN 'COMPLETED' THEN 'Đã xác nhận'
-                               ELSE 'Đã hủy'
+                               ELSE 'Đã xác nhận'
                            END
                     FROM stocktakes st
                     JOIN warehouse_locations wl ON wl.location_id = st.location_id
                     LEFT JOIN stocktake_items si ON si.stocktake_id = st.stocktake_id
+                    WHERE st.status <> 'CANCELLED'
                     GROUP BY st.stocktake_id, wl.location_name, st.stocktake_date, st.status
                     ORDER BY st.stocktake_date DESC
                     """);
@@ -1068,8 +1067,10 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
         long id = numericId(receiptId);
         transaction(connection -> {
             requireEditableReceiptDraft(connection, id);
+            execute(connection, "DELETE FROM goods_receipt_draft_items WHERE receipt_id = ?",
+                    statement -> statement.setLong(1, id));
             execute(connection, """
-                    UPDATE goods_receipts SET status = 'CANCELLED'
+                    DELETE FROM goods_receipts
                     WHERE receipt_id = ? AND is_confirmed = 0 AND status = 'RECEIVED'
                     """, statement -> statement.setLong(1, id));
             return null;
@@ -1239,8 +1240,10 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
         long id = numericId(stocktakeId);
         transaction(connection -> {
             requireEditableStocktake(connection, id);
+            execute(connection, "DELETE FROM stocktake_items WHERE stocktake_id = ?",
+                    statement -> statement.setLong(1, id));
             execute(connection,
-                    "UPDATE stocktakes SET status = 'CANCELLED' WHERE stocktake_id = ? AND status = 'DRAFT'",
+                    "DELETE FROM stocktakes WHERE stocktake_id = ? AND status = 'DRAFT'",
                     statement -> statement.setLong(1, id));
             return null;
         });
