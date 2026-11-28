@@ -1,6 +1,7 @@
 package vn.ninhkieupharma.pharmacy.common.dao;
 
 import vn.ninhkieupharma.pharmacy.common.model.ModuleRow;
+import vn.ninhkieupharma.pharmacy.domain.hr.AvailabilitySlot;
 import vn.ninhkieupharma.pharmacy.domain.sales.SaleAllergyWarning;
 import vn.ninhkieupharma.pharmacy.domain.sales.SaleLineRequest;
 import vn.ninhkieupharma.pharmacy.domain.sales.SaleStockPreview;
@@ -124,6 +125,24 @@ public interface FeatureModuleDAO {
 
     default boolean supportsNativeReports() {
         return false;
+    }
+
+    default List<String> findActiveEmployeeNames() {
+        return findAll("UC-01").stream()
+                .filter(row -> row.values().size() > 6
+                        && ("ACTIVE".equalsIgnoreCase(row.values().get(6))
+                        || "Đang hoạt động".equals(row.values().get(6))))
+                .map(row -> row.values().get(1))
+                .toList();
+    }
+
+    default String findCurrentEmployeeName() {
+        throw new UnsupportedOperationException("Current employee lookup is not available.");
+    }
+
+    default int createWeeklyAvailability(
+            String employeeName, LocalDate weekStart, List<AvailabilitySlot> slots) {
+        throw new UnsupportedOperationException("Weekly availability is not available.");
     }
 
     /** Returns completed sales totals by day. Omit both bounds to include all dates. */

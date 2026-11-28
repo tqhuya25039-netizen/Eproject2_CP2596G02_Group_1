@@ -774,7 +774,12 @@ public final class Localization {
                 "Dữ liệu mẫu", "Sample Data",
                 "DOANH THU GHI NHẬN", "RECORDED REVENUE",
                 "Biến động tồn kho theo loại", "Inventory Movements by Type",
-<<<<<<< HEAD
+                "Cần đăng nhập để sử dụng chức năng chấm công.",
+                "Sign in to use attendance features.",
+                "Tài khoản hiện tại chưa được liên kết với nhân viên đang hoạt động.",
+                "The current account is not linked to an active employee.",
+                "Lịch phân công mới chỉ được tạo với trạng thái PLANNED.",
+                "New schedule assignments must have PLANNED status.",
                 "Attendance times must use H:mm, HH:mm dd/MM/yyyy, dd/MM/yyyy HH:mm, "
                         + "or YYYY-MM-DD HH:mm format: ",
                 "Giờ chấm công phải theo định dạng H:mm, HH:mm dd/MM/yyyy, "
@@ -784,11 +789,6 @@ public final class Localization {
                         + "or YYYY-MM-DD HH:mm format: ",
                 "Giờ phải theo định dạng H:mm, HH:mm dd/MM/yyyy, "
                         + "dd/MM/yyyy HH:mm hoặc YYYY-MM-DD HH:mm: ",
-=======
-                "Attendance times must use H:mm format: ", "Giờ chấm công phải theo định dạng H:mm: ",
-                "Time value cannot be null.", "Giá trị giờ không được để trống.",
-                "Time must use H:mm format: ", "Giờ phải theo định dạng H:mm: ",
->>>>>>> c910dd9e5d0954962f081bf169ddcba5f6adf653
                 "Late status must include the delay in minutes.", "Trạng thái đi trễ cần có số phút đi trễ.",
                 "Expected a numeric quantity: ", "Số lượng phải có giá trị số: ",
                 "Invoice date must use dd/MM/yyyy format: ", "Ngày hóa đơn phải theo định dạng dd/MM/yyyy: ",

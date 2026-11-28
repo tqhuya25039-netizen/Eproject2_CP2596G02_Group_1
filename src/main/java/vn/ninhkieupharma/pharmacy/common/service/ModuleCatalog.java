@@ -32,13 +32,8 @@ public final class ModuleCatalog {
             module("UC-04", "Chấm công", GROUPS.get(0),
                     "Ghi nhận giờ vào, giờ ra và tra cứu lịch sử chấm công.",
                     "Ghi nhận chấm công", List.of("Nhân viên", "Ca làm", "Giờ vào", "Giờ ra", "Ghi chú"),
-<<<<<<< HEAD
                     List.of("Nhân viên", "Ca được phân", "Giờ vào (HH:mm dd/MM/yyyy)",
                             "Giờ ra (HH:mm dd/MM/yyyy)", "Ghi chú"),
-=======
-                    List.of("Nhân viên", "Ca được phân", "Giờ vào (YYYY-MM-DD HH:mm)",
-                            "Giờ ra (YYYY-MM-DD HH:mm)", "Ghi chú"),
->>>>>>> c910dd9e5d0954962f081bf169ddcba5f6adf653
                     false, true),
             module("UC-05", "Giờ làm & bảng lương", GROUPS.get(0),
                     "Tổng hợp số ca, giờ làm thực tế, độ phủ ca và bảng lương.",

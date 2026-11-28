@@ -12,6 +12,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -47,7 +48,6 @@ class RelationalFeatureModuleDAOTest {
     }
 
     @Test
-<<<<<<< HEAD
     void employeeNamesAndUsernamesRejectDigits() {
         assertThrows(IllegalArgumentException.class, () ->
                 RelationalFeatureModuleDAO.validateEmployeeAccountFields(
@@ -93,8 +93,6 @@ class RelationalFeatureModuleDAOTest {
     }
 
     @Test
-=======
->>>>>>> c910dd9e5d0954962f081bf169ddcba5f6adf653
     void validatesProductCodeAndParsesGroupedSellingPrices() {
         assertThrows(IllegalArgumentException.class, () -> dao.create("UC-08",
                 List.of("X".repeat(31), "T", "N", "", "Hộp", "10", "FALSE", "ACTIVE", "", "0")));
@@ -205,9 +203,6 @@ class RelationalFeatureModuleDAOTest {
     }
 
     @Test
-<<<<<<< HEAD
-    void employeeAccountCreationRejectsAnExposedRoleField() {
-=======
     void inventoryWorkflowRequiresMatchingActorAndAdminConfirmation() {
         RelationalFeatureModuleDAO staffDao = new RelationalFeatureModuleDAO(
                 new User(2, "staff", "", UserRole.STAFF, true));
@@ -228,7 +223,6 @@ class RelationalFeatureModuleDAOTest {
 
     @Test
     void employeeAccountCreationDoesNotAllowElevatedRoles() {
->>>>>>> c910dd9e5d0954962f081bf169ddcba5f6adf653
         assertThrows(IllegalArgumentException.class, () -> dao.create("UC-01",
                 List.of("NV-TEST", "Test Employee", "", "", "test_admin", "ADMIN", "Test@12345")));
     }
@@ -240,7 +234,6 @@ class RelationalFeatureModuleDAOTest {
     }
 
     @Test
-<<<<<<< HEAD
     void employeeAccountCreationAndUpdateRejectInvalidCodesNamesEmailsAndUsernames() {
         RelationalFeatureModuleDAO administratorDAO = new RelationalFeatureModuleDAO(
                 new User(1, "admin_demo", "", UserRole.ADMIN, true));
@@ -278,8 +271,6 @@ class RelationalFeatureModuleDAOTest {
     }
 
     @Test
-=======
->>>>>>> c910dd9e5d0954962f081bf169ddcba5f6adf653
     void customerCreationRequiresNameAndBlockReasonBeforeConnectingToMysql() {
         IllegalArgumentException missingName = assertThrows(IllegalArgumentException.class,
                 () -> dao.create("UC-16", List.of("", "", "0901234567", "", "", "0", "ACTIVE", "", "")));

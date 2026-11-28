@@ -90,6 +90,9 @@ import vn.ninhkieupharma.pharmacy.domain.sales.SaleReceipt;
 import vn.ninhkieupharma.pharmacy.domain.sales.SaleStockPreview;
 import vn.ninhkieupharma.pharmacy.domain.sales.SalesReport;
 import vn.ninhkieupharma.pharmacy.domain.sales.SalesService;
+import vn.ninhkieupharma.pharmacy.domain.hr.AttendanceService;
+import vn.ninhkieupharma.pharmacy.domain.hr.AvailabilityService;
+import vn.ninhkieupharma.pharmacy.domain.hr.AvailabilitySlot;
 
 import java.awt.Desktop;
 import java.io.BufferedWriter;
@@ -101,11 +104,16 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.NumberFormat;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.YearMonth;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -124,7 +132,6 @@ import java.util.stream.IntStream;
 import javafx.util.StringConverter;
 
 public class PageRenderer {
-<<<<<<< HEAD
     private static final DateTimeFormatter VIETNAMESE_DATE_FORMAT =
             DateTimeFormatter.ofPattern("dd/MM/yyyy");
     private static final DateTimeFormatter VIETNAMESE_DATE_TIME_FORMAT =
@@ -140,7 +147,7 @@ public class PageRenderer {
                     .appendPattern(":ss")
                     .optionalEnd()
                     .toFormatter();
-=======
+
     private enum ReportRange {
         CUSTOM("Khoảng ngày", null),
         MONTH("Tháng", SalesReport.Period.MONTH),
@@ -178,7 +185,6 @@ public class PageRenderer {
 
     private record ReportDates(LocalDate from, LocalDate to) {
     }
->>>>>>> c910dd9e5d0954962f081bf169ddcba5f6adf653
 
     private record RenderedTable(
             TableView<ModuleRow> table,
@@ -680,6 +686,9 @@ public class PageRenderer {
             if ("UC-16".equals(module.id())) {
                 addButton.setOnAction(event -> editCustomerRow(
                         module, featureService, renderedTable, null));
+            } else if ("UC-04".equals(module.id()) && userRole == UserRole.STAFF) {
+                addButton.setOnAction(event -> createStaffAttendanceDialog(
+                        module, featureService, renderedTable));
             } else {
                 addButton.setOnAction(event -> editRow(module, featureService, null)
                         .ifPresent(values -> runMutation(() -> featureService.create(module, values),
@@ -687,6 +696,14 @@ public class PageRenderer {
             }
 
             actions.getChildren().add(addButton);
+            if ("UC-02".equals(module.id())) {
+                Button weeklyAvailabilityButton =
+                        new Button(Localization.text("Đăng ký khả dụng theo tuần"));
+                weeklyAvailabilityButton.getStyleClass().add("button-secondary");
+                weeklyAvailabilityButton.setOnAction(event -> createWeeklyAvailabilityDialog(
+                        module, (AvailabilityService) featureService, featureService, renderedTable));
+                actions.getChildren().add(weeklyAvailabilityButton);
+            }
             if (!"UC-01".equals(module.id())) {
                 Button editButton = new Button(Localization.text("Chỉnh sửa"));
                 editButton.getStyleClass().add("button-secondary");
@@ -876,7 +893,6 @@ public class PageRenderer {
         return page;
     }
 
-<<<<<<< HEAD
     private void createWeeklyAvailabilityDialog(
             ModuleDefinition module,
             AvailabilityService availabilityService,
@@ -1037,8 +1053,6 @@ public class PageRenderer {
                 });
     }
 
-=======
->>>>>>> c910dd9e5d0954962f081bf169ddcba5f6adf653
     private void configureSalesReport(VBox page, ModuleDefinition module) {
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
         SalesService sales = featureServices.salesService();
@@ -3585,6 +3599,14 @@ public class PageRenderer {
             ModuleDefinition module,
             FeatureModuleService featureService,
             ModuleRow existingRow) {
+        return editRow(module, featureService, existingRow, null);
+    }
+
+    private java.util.Optional<List<String>> editRow(
+            ModuleDefinition module,
+            FeatureModuleService featureService,
+            ModuleRow existingRow,
+            String currentEmployeeName) {
         if ("UC-01".equals(module.id())) {
             return createEmployeeAccountDialog(module);
         }
@@ -3615,14 +3637,11 @@ public class PageRenderer {
         List<String> fieldLabels = module.formFields();
         for (int index = 0; index < fieldLabels.size(); index++) {
             Node input;
-<<<<<<< HEAD
             if (existingRow == null
                     && (("UC-02".equals(module.id()) && index == 1)
                     || ("UC-03".equals(module.id()) && index == 0))) {
                 DatePicker dateInput = schedulingDatePicker(VietnamDate.today());
                 input = dateInput;
-                valueReaders.add(() -> dateInput.getValue() == null
-                        ? "" : dateInput.getValue().toString());
             } else if ("UC-03".equals(module.id()) && index == 3) {
                 ComboBox<String> statusInput = new ComboBox<>();
                 statusInput.getItems().setAll("PLANNED", "COMPLETED", "CANCELLED");
@@ -3630,11 +3649,7 @@ public class PageRenderer {
                 statusInput.getStyleClass().add("text-input");
                 statusInput.setMaxWidth(Double.MAX_VALUE);
                 input = statusInput;
-                valueReaders.add(statusInput::getValue);
             } else if ("UC-09".equals(module.id()) && index == 5) {
-=======
-            if ("UC-09".equals(module.id()) && index == 5) {
->>>>>>> c910dd9e5d0954962f081bf169ddcba5f6adf653
                 ComboBox<String> status = new ComboBox<>(FXCollections.observableArrayList(
                         Localization.text("Đang hoạt động"), Localization.text("Ngừng hoạt động")));
                 status.setMaxWidth(Double.MAX_VALUE);
@@ -3646,20 +3661,21 @@ public class PageRenderer {
                 textField.setPromptText(fieldLabels.get(index));
                 textField.getStyleClass().add("text-input");
                 if (existingRow != null) {
-<<<<<<< HEAD
                     String value = Localization.text(existingRow.values().get(index));
                     if ("UC-04".equals(module.id()) && index >= 2) {
                         value = formatAttendanceInput(value);
                     }
                     textField.setText(value);
-=======
-                    textField.setText(Localization.text(existingRow.values().get(index)));
->>>>>>> c910dd9e5d0954962f081bf169ddcba5f6adf653
+                } else if ("UC-04".equals(module.id()) && index == 0
+                        && currentEmployeeName != null) {
+                    textField.setText(currentEmployeeName);
                 }
                 input = textField;
             }
             if (("UC-03".equals(module.id()) && index == 3)
-                    || ("UC-04".equals(module.id()) && existingRow != null && index < 2)) {
+                    || ("UC-04".equals(module.id())
+                    && (existingRow != null && index < 2
+                    || currentEmployeeName != null && index == 0))) {
                 input.setDisable(true);
             }
             Label label = new Label(fieldLabels.get(index));
@@ -3680,14 +3696,25 @@ public class PageRenderer {
         return dialog.showAndWait()
                 .filter(ButtonType.OK::equals)
                 .map(ignored -> inputs.stream()
-                        .map(input -> input instanceof ComboBox<?> comboBox
-                                ? (comboBox.getSelectionModel().getSelectedIndex() == 0 ? "ACTIVE" : "INACTIVE")
-                                : ((TextField) input).getText().trim())
+                        .map(input -> {
+                            if (input instanceof DatePicker datePicker) {
+                                return datePicker.getValue() == null
+                                        ? "" : datePicker.getValue().toString();
+                            }
+                            if (input instanceof ComboBox<?> comboBox) {
+                                if ("UC-09".equals(module.id())) {
+                                    return comboBox.getSelectionModel().getSelectedIndex() == 0
+                                            ? "ACTIVE" : "INACTIVE";
+                                }
+                                Object value = comboBox.getValue();
+                                return value == null ? "" : value.toString();
+                            }
+                            return ((TextField) input).getText().trim();
+                        })
                         .toList())
                 .map(values -> preserveUnchangedValues(existingRow, values));
     }
 
-<<<<<<< HEAD
     private DatePicker schedulingDatePicker(LocalDate initialDate) {
         DatePicker datePicker = new DatePicker(initialDate);
         datePicker.setConverter(new StringConverter<>() {
@@ -3733,8 +3760,6 @@ public class PageRenderer {
         }
     }
 
-=======
->>>>>>> c910dd9e5d0954962f081bf169ddcba5f6adf653
     private java.util.Optional<List<String>> createProductDialog(
             ModuleDefinition module,
             ModuleRow existingRow) {
@@ -4493,7 +4518,6 @@ public class PageRenderer {
         return List.copyOf(values);
     }
 
-<<<<<<< HEAD
     static String formatDisplayDate(String value) {
         if (value == null || value.isBlank()) {
             return value;
@@ -4529,8 +4553,6 @@ public class PageRenderer {
         }
     }
 
-=======
->>>>>>> c910dd9e5d0954962f081bf169ddcba5f6adf653
     private boolean confirmDelete(ModuleDefinition module) {
         Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
         boolean promotion = "UC-18".equals(module.id());

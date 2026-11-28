@@ -258,7 +258,6 @@ class FeatureServicesTest {
     }
 
     @Test
-<<<<<<< HEAD
     void workHourReportAcceptsVietnameseAttendanceTimestamps() {
         FeatureServices services = new FeatureServices();
         ModuleDefinition attendanceModule = module("UC-04");
@@ -289,8 +288,6 @@ class FeatureServicesTest {
     }
 
     @Test
-=======
->>>>>>> c910dd9e5d0954962f081bf169ddcba5f6adf653
     void revenueReportIsProjectedFromSessionInvoices() {
         InMemoryModuleRepository repository = new InMemoryModuleRepository();
         FeatureServices services = new FeatureServices(repository);
