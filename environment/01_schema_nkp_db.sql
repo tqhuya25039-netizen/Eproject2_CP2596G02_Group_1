@@ -736,8 +736,9 @@ INSERT INTO loyalty_programs
     (loyalty_program_id, program_name, points_per_1000_currency, currency_per_point, is_active)
 VALUES
     (1, 'Tich diem co ban', 1.0000, 1000.00, 1),
-    (1001, 'Tich diem thanh vien than thiet', 2.0000, 800.00, 1);
+    (1001, 'Tich diem thanh vien than thiet', 2.0000, 800.00, 0);
 
+-- VIP20 la chuong trinh dang bat. Giu cac ma da tat de tham chieu hoa don mau.
 INSERT INTO promotions
     (promotion_id, promotion_code, promotion_name, discount_percent, points_multiplier,
      starts_at, points_redemption_starts_at, points_earning_ends_at, ends_at,
@@ -745,25 +746,25 @@ INSERT INTO promotions
 VALUES
     (1, 'WELCOME10', 'Uu dai khach hang moi', 10.00, 1.50,
      '2026-10-01 00:00:00', '2026-10-01 00:00:00',
-     '2026-12-31 23:59:59', '2026-12-31 23:59:59', 1000.00, 1),
+     '2026-12-31 23:59:59', '2026-12-31 23:59:59', 1000.00, 0),
     (1001, 'FAMILY15', 'Chuong trinh gia dinh', 15.00, 1.80,
      '2026-11-01 00:00:00', '2026-11-01 00:00:00',
-     '2026-12-31 23:59:59', '2026-12-31 23:59:59', 900.00, 1),
+     '2026-12-31 23:59:59', '2026-12-31 23:59:59', 900.00, 0),
     (1002, 'VIP20', 'Uu dai khach hang than thiet', 20.00, 2.00,
      '2026-09-15 00:00:00', '2026-09-20 00:00:00',
      '2026-12-15 23:59:59', '2026-12-31 23:59:59', 800.00, 1),
     (1003, 'HEALTH5', 'Chuong trinh thang suc khoe', 5.00, 1.20,
      '2026-11-01 00:00:00', '2026-11-01 00:00:00',
-     '2026-11-30 23:59:59', '2026-11-30 23:59:59', 1000.00, 1),
+     '2026-11-30 23:59:59', '2026-11-30 23:59:59', 1000.00, 0),
     (1004, 'KIDS12', 'Uu dai san pham me va be', 12.00, 1.50,
      '2026-11-05 00:00:00', '2026-11-05 00:00:00',
-     '2027-01-15 23:59:59', '2027-01-31 23:59:59', 950.00, 1),
+     '2027-01-15 23:59:59', '2027-01-31 23:59:59', 950.00, 0),
     (1005, 'BLACKFRIDAY', 'Khuyen mai cuoi nam', 18.00, 2.20,
      '2026-11-20 00:00:00', '2026-11-21 00:00:00',
      '2026-11-30 23:59:59', '2026-12-03 23:59:59', 850.00, 0),
     (1006, 'POINTONLY', 'Chuong trinh dung diem', 0.00, 1.00,
      '2026-01-01 00:00:00', '2026-01-01 00:00:00',
-     '2027-12-31 23:59:59', '2027-12-31 23:59:59', 1000.00, 1);
+     '2027-12-31 23:59:59', '2027-12-31 23:59:59', 1000.00, 0);
 
 INSERT INTO promotion_point_tiers
     (promotion_id, minimum_invoice_total_vnd, points_rate_percent)

@@ -11,6 +11,7 @@ import vn.ninhkieupharma.pharmacy.common.service.Localization;
 import vn.ninhkieupharma.pharmacy.common.time.VietnamDate;
 import vn.ninhkieupharma.pharmacy.domain.hr.AvailabilitySlot;
 import vn.ninhkieupharma.pharmacy.domain.sales.CustomerBirthDate;
+import vn.ninhkieupharma.pharmacy.domain.sales.PromotionStatus;
 import vn.ninhkieupharma.pharmacy.domain.sales.SaleAllergyWarning;
 import vn.ninhkieupharma.pharmacy.domain.sales.SaleLineRequest;
 import vn.ninhkieupharma.pharmacy.domain.sales.SaleStockShortage;
@@ -32,6 +33,7 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -53,6 +55,9 @@ import java.util.stream.Collectors;
 public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, InventoryWorkflowDAO {
     private static final long ROW_ID_PREFIX = 0x4e4b504841524d41L;
     private static final int MYSQL_ROW_IS_REFERENCED = 1451;
+    private static final LocalTime PROMOTION_DAY_END = LocalTime.of(23, 59, 59);
+    // Inactive promotions ending at this time are drafts. The date is unchanged.
+    private static final LocalTime PROMOTION_DRAFT_END = LocalTime.of(23, 59, 58);
     private record StocktakeEntry(long batchId, BigDecimal expected, BigDecimal counted, BigDecimal difference) {
     }
 
@@ -1829,6 +1834,19 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                     statement -> statement.setLong(1, id));
             return;
         }
+        if ("UC-18".equals(moduleId)) {
+            int affected = execute("""
+                    DELETE FROM promotions
+                    WHERE promotion_id = ? AND is_active = 0 AND TIME(ends_at) = ?
+                    """, statement -> {
+                statement.setLong(1, id);
+                statement.setObject(2, PROMOTION_DRAFT_END);
+            });
+            if (affected != 1) {
+                throw new IllegalArgumentException("Chỉ chương trình chờ xác nhận mới có thể xóa.");
+            }
+            return;
+        }
         String sql = switch (moduleId) {
             case "UC-02" -> "DELETE FROM employee_availabilities WHERE availability_id = ?";
             case "UC-03" -> "DELETE FROM schedule_assignments WHERE assignment_id = ? AND has_attendance = FALSE AND status = 'PLANNED'";
@@ -1837,7 +1855,6 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                     SET has_attendance = FALSE, check_in_at = NULL, check_out_at = NULL, attendance_note = NULL
                     WHERE assignment_id = ? AND has_attendance = TRUE
                     """;
-            case "UC-18" -> "UPDATE promotions SET is_active = 0 WHERE promotion_id = ?";
             default -> throw readOnly(moduleId);
         };
         int affected = executeOne(sql, id);
@@ -3213,12 +3230,14 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                        DATE_FORMAT(p.points_redemption_starts_at, '%Y-%m-%d'),
                        DATE_FORMAT(p.points_earning_ends_at, '%Y-%m-%d'),
                        DATE_FORMAT(p.ends_at, '%Y-%m-%d'), p.redemption_vnd_per_point,
-                       IF(p.is_active, 'ACTIVE', 'INACTIVE'),
+                       CASE WHEN p.is_active = 1 THEN 'CONFIRMED'
+                            WHEN TIME(p.ends_at) = ? THEN 'PENDING'
+                            ELSE 'DISABLED' END,
                        CONCAT(t.minimum_invoice_total_vnd, ':', t.points_rate_percent)
                 FROM promotions p
                 LEFT JOIN promotion_point_tiers t ON t.promotion_id = p.promotion_id
                 ORDER BY p.promotion_id, t.minimum_invoice_total_vnd
-                """);
+                """, statement -> statement.setObject(1, PROMOTION_DRAFT_END));
         Map<UUID, List<ModuleRow>> rowsByPromotion = new LinkedHashMap<>();
         for (ModuleRow joinedRow : joinedRows) {
             rowsByPromotion.computeIfAbsent(joinedRow.id(), ignored -> new ArrayList<>()).add(joinedRow);
@@ -3237,35 +3256,49 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
 
     private ModuleRow createPromotion(List<String> values) {
         requireSize("UC-18", values, 10);
+        PromotionStatus status = PromotionStatus.stored(values.get(9));
         long id = transaction(connection -> {
+            lockPromotionScheduling(connection);
             long promotionId = insert(connection, """
                     INSERT INTO promotions
                         (promotion_code, promotion_name, discount_percent, starts_at,
                          points_redemption_starts_at, points_earning_ends_at, ends_at,
                          redemption_vnd_per_point, is_active)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """, statement -> bindPromotion(statement, values));
+                    """, statement -> {
+                bindPromotion(statement, values, status == PromotionStatus.PENDING);
+                statement.setBoolean(9, status == PromotionStatus.CONFIRMED);
+            });
+            requireNoPromotionOverlap(connection, promotionId, VietnamDate.today());
             insertPromotionTiers(connection, promotionId, values.get(8));
             return promotionId;
         });
-        return row(id, values);
+        List<String> storedValues = new ArrayList<>(values);
+        storedValues.set(9, status.name());
+        return row(id, storedValues);
     }
 
     private ModuleRow updatePromotion(long id, List<String> values) {
         requireSize("UC-18", values, 10);
+        if (PromotionStatus.stored(values.get(9)) != PromotionStatus.PENDING) {
+            throw new IllegalArgumentException("Chỉ chương trình chờ xác nhận mới có thể chỉnh sửa.");
+        }
         transaction(connection -> {
+            lockPromotionScheduling(connection);
             try (PreparedStatement statement = connection.prepareStatement("""
                     UPDATE promotions SET promotion_code = ?, promotion_name = ?, discount_percent = ?,
                         starts_at = ?, points_redemption_starts_at = ?, points_earning_ends_at = ?,
-                        ends_at = ?, redemption_vnd_per_point = ?, is_active = ?
-                    WHERE promotion_id = ?
+                        ends_at = ?, redemption_vnd_per_point = ?
+                    WHERE promotion_id = ? AND is_active = 0 AND TIME(ends_at) = ?
                     """)) {
-                bindPromotion(statement, values);
-                statement.setLong(10, id);
+                bindPromotion(statement, values, true);
+                statement.setLong(9, id);
+                statement.setObject(10, PROMOTION_DRAFT_END);
                 if (statement.executeUpdate() != 1) {
-                    throw new IllegalArgumentException("The selected program no longer exists.");
+                    throw new IllegalArgumentException("Chỉ chương trình chờ xác nhận mới có thể chỉnh sửa.");
                 }
             }
+            requireNoPromotionOverlap(connection, id, VietnamDate.today());
             execute(connection, "DELETE FROM promotion_point_tiers WHERE promotion_id = ?",
                     statement -> statement.setLong(1, id));
             insertPromotionTiers(connection, id, values.get(8));
@@ -3275,40 +3308,110 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
     }
 
     @Override
-    public void deactivatePromotion(UUID promotionId, Optional<LocalDate> endOn) {
+    public void confirmPromotion(UUID promotionId) {
         requireAdministrator();
-        if (endOn.isEmpty()) {
-            delete("UC-18", promotionId);
-            return;
-        }
         long id = numericId(promotionId);
-        var endOfDay = endOn.orElseThrow().atTime(23, 59, 59);
-        execute("""
-                UPDATE promotions SET is_active = 0,
-                    points_earning_ends_at = CASE WHEN points_redemption_starts_at <= ?
-                        THEN LEAST(points_earning_ends_at, ?) ELSE points_earning_ends_at END,
-                    ends_at = CASE WHEN points_redemption_starts_at <= ?
-                        THEN LEAST(ends_at, ?) ELSE ends_at END
-                WHERE promotion_id = ?
-                """, statement -> {
-            statement.setObject(1, endOfDay);
-            statement.setObject(2, endOfDay);
-            statement.setObject(3, endOfDay);
-            statement.setObject(4, endOfDay);
-            statement.setLong(5, id);
+        transaction(connection -> {
+            lockPromotionScheduling(connection);
+            LocalDate today = VietnamDate.today();
+            // Extend a matching earning deadline while ends_at still holds the draft time.
+            int affected = execute(connection, """
+                    UPDATE promotions SET
+                        points_earning_ends_at = CASE WHEN points_earning_ends_at = ends_at
+                            THEN DATE_ADD(points_earning_ends_at, INTERVAL 1 SECOND) ELSE points_earning_ends_at END,
+                        ends_at = DATE_ADD(ends_at, INTERVAL 1 SECOND), is_active = 1
+                    WHERE promotion_id = ? AND is_active = 0 AND TIME(ends_at) = ? AND ends_at >= ?
+                    """, statement -> {
+                statement.setLong(1, id);
+                statement.setObject(2, PROMOTION_DRAFT_END);
+                statement.setObject(3, today.atStartOfDay());
+            });
+            if (affected != 1) {
+                throw new IllegalArgumentException(
+                        "Chương trình không còn ở trạng thái chờ xác nhận hoặc đã quá ngày kết thúc.");
+            }
+            requireNoPromotionOverlap(connection, id, today);
+            return null;
         });
     }
 
-    private static void bindPromotion(PreparedStatement statement, List<String> values) throws SQLException {
+    private static void lockPromotionScheduling(Connection connection) throws SQLException {
+        // The transaction owns this connection through commit. Closing it releases the MySQL lock.
+        try (PreparedStatement statement = connection.prepareStatement("""
+                SELECT GET_LOCK(CONCAT('nk-pharmacy-promotions:', LEFT(SHA2(DATABASE(), 256), 40)), 5)
+                """);
+             ResultSet result = statement.executeQuery()) {
+            if (!result.next() || result.getInt(1) != 1) {
+                throw new IllegalStateException("Chương trình đang được cập nhật. Vui lòng thử lại.");
+            }
+        }
+    }
+
+    private static void requireNoPromotionOverlap(Connection connection, long promotionId, LocalDate today)
+            throws SQLException {
+        // Use a current read of both inclusive calendar-day windows before committing the change.
+        try (PreparedStatement statement = connection.prepareStatement("""
+                SELECT scheduled.promotion_code, DATE(scheduled.starts_at), DATE(scheduled.ends_at)
+                FROM promotions candidate
+                JOIN promotions scheduled ON scheduled.promotion_id <> candidate.promotion_id
+                    AND DATE(scheduled.starts_at) <= DATE(candidate.ends_at)
+                    AND DATE(scheduled.ends_at) >= DATE(candidate.starts_at)
+                WHERE candidate.promotion_id = ?
+                  AND ((candidate.is_active = 1 AND candidate.ends_at >= ?)
+                      OR (candidate.is_active = 0 AND TIME(candidate.ends_at) = ?))
+                  AND ((scheduled.is_active = 1 AND scheduled.ends_at >= ?)
+                      OR (scheduled.is_active = 0 AND TIME(scheduled.ends_at) = ?))
+                ORDER BY scheduled.starts_at, scheduled.promotion_id
+                LIMIT 1 FOR UPDATE
+                """)) {
+            statement.setLong(1, promotionId);
+            statement.setObject(2, today.atStartOfDay());
+            statement.setObject(3, PROMOTION_DRAFT_END);
+            statement.setObject(4, today.atStartOfDay());
+            statement.setObject(5, PROMOTION_DRAFT_END);
+            try (ResultSet result = statement.executeQuery()) {
+                if (result.next()) {
+                    throw new IllegalArgumentException(Localization.text("Khoảng ngày trùng với chương trình")
+                            + " " + result.getString(1) + " (" + result.getObject(2, LocalDate.class)
+                            + " – " + result.getObject(3, LocalDate.class) + ").");
+                }
+            }
+        }
+    }
+
+    @Override
+    public void disablePromotion(UUID promotionId) {
+        requireAdministrator();
+        long id = numericId(promotionId);
+        int affected = execute("""
+                UPDATE promotions SET is_active = 0,
+                    ends_at = CASE WHEN TIME(ends_at) = ? THEN DATE_ADD(ends_at, INTERVAL 1 SECOND)
+                                  ELSE ends_at END
+                WHERE promotion_id = ? AND is_active = 1 AND ends_at >= ?
+                """, statement -> {
+            statement.setObject(1, PROMOTION_DRAFT_END);
+            statement.setLong(2, id);
+            statement.setObject(3, VietnamDate.today().atStartOfDay());
+        });
+        if (affected != 1) {
+            throw new IllegalArgumentException(
+                    "Chỉ chương trình đã xác nhận hoặc đang hoạt động mới có thể vô hiệu hóa.");
+        }
+    }
+
+    private static void bindPromotion(PreparedStatement statement, List<String> values, boolean draft)
+            throws SQLException {
+        LocalDate earningEnd = LocalDate.parse(values.get(5));
+        LocalDate programEnd = LocalDate.parse(values.get(6));
+        LocalTime programEndTime = draft ? PROMOTION_DRAFT_END : PROMOTION_DAY_END;
         statement.setString(1, values.get(0));
         statement.setString(2, values.get(1));
         statement.setBigDecimal(3, promotionDecimal(values.get(2)));
         statement.setObject(4, LocalDate.parse(values.get(3)).atStartOfDay());
         statement.setObject(5, LocalDate.parse(values.get(4)).atStartOfDay());
-        statement.setObject(6, LocalDate.parse(values.get(5)).atTime(23, 59, 59));
-        statement.setObject(7, LocalDate.parse(values.get(6)).atTime(23, 59, 59));
+        statement.setObject(6, earningEnd.atTime(earningEnd.equals(programEnd) ? programEndTime : PROMOTION_DAY_END));
+        statement.setObject(7, programEnd.atTime(programEndTime));
         statement.setBigDecimal(8, promotionDecimal(values.get(7)));
-        statement.setBoolean(9, parseStatus(values.get(9)));
     }
 
     private static void insertPromotionTiers(Connection connection, long promotionId, String encodedTiers)
