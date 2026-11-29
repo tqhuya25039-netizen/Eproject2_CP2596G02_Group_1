@@ -80,12 +80,6 @@ public final class DemoData {
                     List.of("NCC002", "Thiết bị y tế Mekong", "0292 389 0002", "sales@mekong-demo.vn", "Cần Thơ", "Đang hợp tác"),
                     List.of("NCC003", "Phân phối An Khang", "0292 389 0003", "info@ankhang-demo.vn", "Hậu Giang", "Đang hợp tác"),
                     List.of("NCC004", "Dược liệu Tây Đô", "0292 389 0004", "hello@taydo-demo.vn", "Cần Thơ", "Tạm ngưng"))),
-            Map.entry("UC-10", List.of(
-                    List.of("2026-Q4", "Thuốc giảm đau", "12 SP (3 dạng / 2 NCC)", "30%", "Nhiều lựa chọn thay thế"),
-                    List.of("2026-Q4", "Thuốc kháng sinh", "10 SP (2 dạng / 2 NCC)", "25%", "Nhiều lựa chọn thay thế"),
-                    List.of("2026-Q4", "Vitamin & khoáng chất", "9 SP (2 dạng / 2 NCC)", "22,5%", "Nhiều lựa chọn thay thế"),
-                    List.of("2026-Q4", "Thực phẩm bổ sung", "6 SP (2 dạng / 2 NCC)", "15%", "Nhiều lựa chọn thay thế"),
-                    List.of("2026-Q4", "Vật tư y tế", "3 SP (2 dạng / 1 NCC)", "7,5%", "Có thể thay thế cơ bản"))),
             Map.entry("UC-11", List.of(
                     List.of("2026-11", "Dược phẩm Hậu Giang", "18", "45%", "Cao"),
                     List.of("2026-11", "Thiết bị y tế Mekong", "11", "27,5%", "Trung bình"),

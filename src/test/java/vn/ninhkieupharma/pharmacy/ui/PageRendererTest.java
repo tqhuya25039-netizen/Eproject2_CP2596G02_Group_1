@@ -157,20 +157,6 @@ class PageRendererTest {
     }
 
     @Test
-    void reportFiltersMatchEachColumnIndependently() {
-        ModuleRow reportRow = new ModuleRow(UUID.randomUUID(), List.of(
-                "2026-Q2", "Thực phẩm bổ sung", "3 SP (2 dạng / 1 NCC)", "50.0%",
-                "Có thể thay thế cơ bản"));
-
-        assertTrue(PageRenderer.matchesReportFilters(
-                reportRow, "q2", List.of("", "", "3 SP", "", "")));
-        assertTrue(PageRenderer.matchesReportFilters(
-                reportRow, "", List.of("", "", "", "50.0", "")));
-        assertFalse(PageRenderer.matchesReportFilters(
-                reportRow, "", List.of("", "", "50.0", "", "")));
-    }
-
-    @Test
     void trendChartDataGroupsCountsAndFillsMissingPeriodsWithZero() {
         List<ModuleRow> rows = List.of(
                 reportRow("2026-Q2", "Ngành A", "2 SP"),
@@ -184,6 +170,27 @@ class PageRendererTest {
         assertEquals(List.of(1, 2), data.series().get("Ngành A"));
         assertEquals(List.of(3, 0), data.series().get("Ngành B"));
         assertEquals(List.of(2, 0), data.latestPeriodTotals());
+    }
+
+    @Test
+    void supplierCoverageExportLocalizesDependencyInTheActiveLanguage() {
+        ModuleRow row = new ModuleRow(UUID.randomUUID(),
+                List.of("2026-Q1", "Supplier A", "2", "50%", "Cao"));
+        boolean originalLanguage = Localization.isEnglish();
+        try {
+            if (!Localization.isEnglish()) {
+                Localization.toggleLanguage();
+            }
+            assertEquals("High", PageRenderer.supplierCoverageExportRows(List.of(row))
+                    .getFirst().values().get(4));
+            Localization.toggleLanguage();
+            assertEquals("Cao", PageRenderer.supplierCoverageExportRows(List.of(row))
+                    .getFirst().values().get(4));
+        } finally {
+            if (Localization.isEnglish() != originalLanguage) {
+                Localization.toggleLanguage();
+            }
+        }
     }
 
     @Test

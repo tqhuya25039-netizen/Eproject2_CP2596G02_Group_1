@@ -56,6 +56,8 @@ public final class Localization {
                 "Staff can only view and search; only administrators can create, update, or delete.",
                 "Sản phẩm", "Products",
                 "Quản lý mã hàng, dạng bào chế, đơn vị và thông tin kê đơn.", "Manage SKUs, dosage forms, units, and prescription information.",
+                "Quản lý mã hàng, dạng bào chế, đơn vị, giá bán, thông tin kê đơn và tuổi tối thiểu.",
+                "Manage product codes, dosage forms, units, selling prices, prescription details, and minimum age requirements.",
                 "Thêm sản phẩm", "Add Product",
                 "Tuổi tối thiểu", "Minimum Age",
                 "Chọn danh mục", "Select Category",
@@ -64,11 +66,13 @@ public final class Localization {
                 "Có", "Yes", "Không", "No",
                 "Nhà cung cấp", "Suppliers",
                 "Quản lý thông tin liên hệ và trạng thái nhà cung cấp.", "Manage supplier contact details and status.",
+                "Quản lý thông tin liên hệ, địa chỉ và trạng thái nhà cung cấp.",
+                "Manage supplier contact details, addresses, and status.",
                 "Thêm nhà cung cấp", "Add Supplier",
-                "Xu hướng ngành hàng", "Category Trends",
-                "So sánh số lượng sản phẩm giữa các danh mục.", "Compare product counts across categories.",
                 "Độ phủ nhà cung cấp", "Supplier Coverage",
                 "Phân tích số lượng và tỷ trọng sản phẩm theo nhà cung cấp.", "Analyze product counts and shares by supplier.",
+                "Phân tích số lượng và tỷ trọng sản phẩm theo nhà cung cấp trong kỳ đã chọn.",
+                "Analyze product counts and shares by supplier for the selected period.",
                 "Nhập hàng", "Goods Receiving",
                 "Lập phiếu nhập theo nhà cung cấp, lô hàng và vị trí lưu kho.", "Create receipts by supplier, batch, and storage location.",
                 "Tạo phiếu nhập", "Create Receipt",
@@ -164,6 +168,7 @@ public final class Localization {
                 "Không tìm thấy máy in.", "No printers found.",
                 "Không thể in báo cáo.", "Could not print the report.",
                 "Không thể tải báo cáo doanh thu.", "Could not load the revenue report.",
+                "Không thể tải báo cáo độ phủ nhà cung cấp.", "Could not load the supplier coverage report.",
                 "Số lượng hóa đơn", "Invoice Count",
                 "Tổng cộng", "Total", "Trang", "Page",
                 "Mã nhân viên", "Employee ID", "Họ và tên", "Full Name",
@@ -188,7 +193,7 @@ public final class Localization {
                 "Dạng bào chế", "Dosage Form", "Mã vạch", "Barcode",
                 "Quý", "Quarter", "Tháng", "Month",
                 "Quý (VD: 2026-Q4)", "Quarter (e.g., 2026-Q4)",
-                "Tháng (VD: 2026-10)", "Month (e.g., 2026-10)",
+                "Kỳ", "Period", "Gộp theo", "Group By",
                 "Mã NCC", "Supplier ID", "Tên nhà cung cấp", "Supplier Name",
                 "Mã nhà cung cấp", "Supplier ID", "Địa chỉ", "Address",
                 "Số sản phẩm", "Product Count", "Tỷ trọng", "Share",
@@ -675,13 +680,8 @@ public final class Localization {
                 "Phút", "Minutes", "Đi trễ", "Late",
                 "Số sản phẩm mỗi danh mục", "Products per Category",
                 "Danh mục", "Category", "Số sản phẩm", "Product Count",
-                "Biểu đồ cột: Số mặt hàng theo quý và ngành hàng", "Bar Chart: Items by Quarter and Category",
-                "Biểu đồ đường: Xu hướng ngành hàng theo quý", "Line Chart: Category Trends by Quarter",
-                "Biểu đồ miền: Ngành hàng theo quý", "Area Chart: Categories by Quarter",
-                "Biểu đồ hình bánh: Tỷ trọng ngành hàng", "Pie Chart: Category Share",
-                "Biểu đồ cột: Số mặt hàng theo tháng và nhà cung cấp", "Bar Chart: Items by Month and Supplier",
+                "Biểu đồ cột: Số mặt hàng theo kỳ và nhà cung cấp", "Bar Chart: Items by Period and Supplier",
                 "Biểu đồ đường: Xu hướng độ phủ nhà cung cấp", "Line Chart: Supplier Coverage Trend",
-                "Biểu đồ miền: Cung ứng theo tháng", "Area Chart: Supply by Month",
                 "Biểu đồ hình bánh: Tỷ trọng nhà cung cấp", "Pie Chart: Supplier Share",
                 "Sản phẩm", "Products", "Giảm đau", "Pain Relief",
                 "Kháng sinh", "Antibiotics", "Vitamin", "Vitamins",
@@ -763,6 +763,30 @@ public final class Localization {
                 "Không thể xóa danh mục.", "Could not delete the category.",
                 "Không thể xóa danh mục vì còn sản phẩm hoặc dữ liệu khác đang tham chiếu.",
                 "Cannot delete this category because products or other records still reference it.",
+                "Tên danh mục không được để trống.", "Category name is required.",
+                "Tên danh mục này đã tồn tại.", "This category name already exists.",
+                "Tên danh mục hoặc mô tả vượt quá độ dài cho phép.",
+                "Category name or description exceeds the allowed length.",
+                "Mã nhà cung cấp và tên nhà cung cấp là bắt buộc.",
+                "Supplier code and supplier name are required.",
+                "Thông tin nhà cung cấp vượt quá độ dài cho phép.",
+                "Supplier information exceeds the allowed length.",
+                "Email nhà cung cấp không hợp lệ.", "Supplier email is invalid.",
+                "Mã nhà cung cấp này đã tồn tại.", "This supplier code already exists.",
+                "Mã sản phẩm, tên sản phẩm, danh mục và đơn vị tính là bắt buộc.",
+                "Product code, name, category, and unit are required.",
+                "Mã, tên, dạng bào chế hoặc đơn vị sản phẩm vượt quá độ dài cho phép.",
+                "Product code, name, dosage form, or unit exceeds the allowed length.",
+                "Tuổi tối thiểu phải là số nguyên từ 0 đến 120.", "Minimum age must be a whole number from 0 to 120.",
+                "Giá bán không được âm.", "Selling price cannot be negative.",
+                "Giá bán phải là số hợp lệ (ví dụ: 25000).", "Enter a valid selling price (e.g., 25000).",
+                "Giá bán vượt quá giới hạn cho phép.", "Selling price exceeds the allowed limit.",
+                "Mã sản phẩm này đã tồn tại.", "This product code already exists.",
+                "Không tìm thấy sản phẩm.", "Product not found.",
+                "Không thể xóa sản phẩm vì đã có đơn hàng hoặc lịch sử nhập kho, điều chỉnh hay kiểm kê.",
+                "This product has order, receipt, adjustment, or stocktake history and cannot be deleted.",
+                "Hãy chọn kỳ báo cáo và khoảng ngày.", "Choose a reporting period and a date range.",
+                "Ngày kết thúc phải từ ngày bắt đầu trở đi.", "The end date must be on or after the start date.",
                 "Không thể xóa nhà cung cấp vì nhà cung cấp này đang cung cấp sản phẩm.",
                 "Cannot delete this supplier because it supplies products.",
                 "Không thể tạo hóa đơn", "Could Not Create Invoice",
@@ -1143,6 +1167,10 @@ public final class Localization {
         if (!english) {
             return translated;
         }
+        String unit = saleUnitText(value);
+        if (!unit.equals(value)) {
+            return unit;
+        }
         if ("Yes".equalsIgnoreCase(translated) || "Có".equalsIgnoreCase(value)
                 || "Có".equalsIgnoreCase(translated)) {
             return "Yes";
@@ -1159,7 +1187,20 @@ public final class Localization {
                 || "Inactive".equalsIgnoreCase(value)) {
             return "Inactive";
         }
-        return translated;
+        if (!translated.equals(value)) {
+            return translated;
+        }
+        return switch (value.trim().toLowerCase(Locale.ROOT)) {
+            case "vien nen", "viên nen" -> "Tablet";
+            case "vien nang", "viên nang" -> "Capsule";
+            case "vien nang mem", "viên nang mềm" -> "Soft Capsule";
+            case "dung dich", "dung dịch" -> "Solution";
+            case "thiet bi y te", "thiết bị y tế" -> "Medical Device";
+            case "dung cu y te", "dụng cụ y tế" -> "Medical devices";
+            case "san pham me va be", "sản phẩm mẹ và bé" -> "Mother and baby products";
+            case "van may" -> "Face Mask";
+            default -> translated;
+        };
     }
 
     public static ModuleDefinition localize(ModuleDefinition module) {

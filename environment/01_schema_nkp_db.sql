@@ -165,6 +165,7 @@ CREATE TABLE products (
         FOREIGN KEY (category_id) REFERENCES product_categories (category_id),
     CONSTRAINT chk_products_prescription CHECK (requires_prescription IN (0, 1)),
     CONSTRAINT chk_products_minimum_age CHECK (minimum_age_years <= 120),
+    CONSTRAINT chk_products_unit_price CHECK (unit_price >= 0),
     CONSTRAINT chk_products_selling_price CHECK (selling_price IS NULL OR selling_price >= 0),
     CONSTRAINT chk_products_is_active CHECK (is_active IN (0, 1))
 ) ENGINE=InnoDB;

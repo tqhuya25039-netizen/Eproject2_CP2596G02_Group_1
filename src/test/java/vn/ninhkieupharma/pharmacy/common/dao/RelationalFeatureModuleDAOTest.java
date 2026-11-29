@@ -114,6 +114,18 @@ class RelationalFeatureModuleDAOTest {
     }
 
     @Test
+    void productDeletionRejectsSalesReceiptsAndInventoryHistory() {
+        assertDoesNotThrow(() ->
+                RelationalFeatureModuleDAO.requireProductHasNoOperationalHistory(false, false, false));
+        assertThrows(IllegalArgumentException.class, () ->
+                RelationalFeatureModuleDAO.requireProductHasNoOperationalHistory(true, false, false));
+        assertThrows(IllegalArgumentException.class, () ->
+                RelationalFeatureModuleDAO.requireProductHasNoOperationalHistory(false, true, false));
+        assertThrows(IllegalArgumentException.class, () ->
+                RelationalFeatureModuleDAO.requireProductHasNoOperationalHistory(false, false, true));
+    }
+
+    @Test
     void validatesCustomerCodeBirthdayAndPointLimitsBeforeConnecting() {
         assertThrows(IllegalArgumentException.class, () -> dao.create("UC-16",
                 List.of("X".repeat(21), "T", "0901234567", "", "", "0", "ACTIVE", "", "")));
@@ -338,7 +350,7 @@ class RelationalFeatureModuleDAOTest {
 
     @Test
     void reportModulesRemainUnavailableToStaff() {
-        for (String moduleId : List.of("UC-10", "UC-11")) {
+        for (String moduleId : List.of("UC-11")) {
             var module = ModuleCatalog.MODULES.stream()
                     .filter(candidate -> candidate.id().equals(moduleId))
                     .findFirst()

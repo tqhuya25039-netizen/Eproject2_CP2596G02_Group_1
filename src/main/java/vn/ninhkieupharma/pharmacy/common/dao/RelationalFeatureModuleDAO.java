@@ -6,6 +6,7 @@ import vn.ninhkieupharma.pharmacy.common.auth.PasswordHasher;
 import vn.ninhkieupharma.pharmacy.common.auth.User;
 import vn.ninhkieupharma.pharmacy.common.auth.UserRole;
 import vn.ninhkieupharma.pharmacy.common.dao.InventoryWorkflowDAO;
+import vn.ninhkieupharma.pharmacy.common.dao.FeatureModuleDAO.SupplierCoveragePeriod;
 import vn.ninhkieupharma.pharmacy.common.service.Localization;
 import vn.ninhkieupharma.pharmacy.common.time.VietnamDate;
 import vn.ninhkieupharma.pharmacy.domain.hr.AvailabilitySlot;
@@ -125,6 +126,69 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
     @Override
     public boolean supportsNativeReports() {
         return true;
+    }
+
+    @Override
+    public List<ModuleRow> findSupplierCoverageReport(
+            LocalDate fromInclusive, LocalDate toExclusive, SupplierCoveragePeriod period) {
+        requireSalesAdministrationAccess("UC-11");
+        if (fromInclusive == null || toExclusive == null || period == null
+                || !fromInclusive.isBefore(toExclusive)) {
+            throw new IllegalArgumentException("The supplier coverage date range is invalid.");
+        }
+        String periodExpression = switch (period) {
+            case MONTH -> "DATE_FORMAT(gr.received_at, '%Y-%m')";
+            case QUARTER -> "CONCAT(YEAR(gr.received_at), '-Q', QUARTER(gr.received_at))";
+            case YEAR -> "CAST(YEAR(gr.received_at) AS CHAR)";
+        };
+        String sql = """
+                WITH supplier_period_products AS (
+                    SELECT __PERIOD_EXPRESSION__ AS period_label,
+                           gr.supplier_id,
+                           ib.product_id
+                    FROM goods_receipts gr
+                    JOIN goods_receipt_items gri ON gri.receipt_id = gr.receipt_id
+                    JOIN inventory_batches ib ON ib.batch_id = gri.batch_id
+                    WHERE gr.status = 'RECEIVED'
+                      AND gr.is_confirmed = 1
+                      AND gr.received_at >= ?
+                      AND gr.received_at < ?
+                    GROUP BY period_label, gr.supplier_id, ib.product_id
+                ),
+                period_totals AS (
+                    SELECT period_label, COUNT(DISTINCT product_id) AS total_product_count
+                    FROM supplier_period_products
+                    GROUP BY period_label
+                ),
+                supplier_period_totals AS (
+                    SELECT period_label, supplier_id, COUNT(*) AS product_count
+                    FROM supplier_period_products
+                    GROUP BY period_label, supplier_id
+                )
+                SELECT ROW_NUMBER() OVER (
+                           ORDER BY spt.period_label DESC, spt.product_count DESC, spt.supplier_id
+                       ) AS row_key,
+                       spt.period_label,
+                       s.supplier_name,
+                       spt.product_count,
+                       CONCAT(ROUND(100.0 * spt.product_count /
+                           NULLIF(pt.total_product_count, 0), 1), '%'),
+                       CASE
+                           WHEN 1.0 * spt.product_count /
+                               NULLIF(pt.total_product_count, 0) >= 0.50 THEN 'Cao'
+                           WHEN 1.0 * spt.product_count /
+                               NULLIF(pt.total_product_count, 0) >= 0.25 THEN 'Trung bình'
+                           ELSE 'Thấp'
+                       END
+                FROM supplier_period_totals spt
+                JOIN period_totals pt ON pt.period_label = spt.period_label
+                JOIN suppliers s ON s.supplier_id = spt.supplier_id
+                ORDER BY spt.period_label DESC, spt.product_count DESC, spt.supplier_id
+                """.replace("__PERIOD_EXPRESSION__", periodExpression);
+        return query("UC-11", sql, statement -> {
+            statement.setDate(1, java.sql.Date.valueOf(fromInclusive));
+            statement.setDate(2, java.sql.Date.valueOf(toExclusive));
+        });
     }
 
     @Override
@@ -289,100 +353,8 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                            (SELECT COUNT(*) FROM supplier_products sp WHERE sp.supplier_id = s.supplier_id)
                     FROM suppliers s ORDER BY s.supplier_id
                     """);
-            case "UC-10" -> query(moduleId, """
-                    WITH quarters AS (
-                        SELECT YEAR(created_at) AS year_num, QUARTER(created_at) AS quarter_num
-                        FROM products
-                        UNION
-                        SELECT YEAR(CURRENT_DATE), QUARTER(CURRENT_DATE)
-                    ),
-                    quarter_bounds AS (
-                        SELECT year_num, quarter_num,
-                               LAST_DAY(STR_TO_DATE(
-                                   CONCAT(year_num, '-', quarter_num * 3, '-01'), '%Y-%m-%d')) AS quarter_end
-                        FROM quarters
-                    ),
-                    category_quarter AS (
-                        SELECT qb.year_num, qb.quarter_num, c.category_id, c.category_name,
-                               COUNT(DISTINCT p.product_id) AS product_count,
-                               COUNT(DISTINCT COALESCE(NULLIF(p.dosage_form, ''), 'Mặc định')) AS dosage_count,
-                               COUNT(DISTINCT sp.supplier_id) AS supplier_count
-                        FROM quarter_bounds qb
-                        JOIN products p ON DATE(p.created_at) <= qb.quarter_end AND p.is_active = 1
-                        JOIN product_categories c ON c.category_id = p.category_id
-                        LEFT JOIN supplier_products sp ON sp.product_id = p.product_id
-                        GROUP BY qb.year_num, qb.quarter_num, c.category_id, c.category_name
-                    ),
-                    quarter_totals AS (
-                        SELECT year_num, quarter_num, SUM(product_count) AS total_product_count
-                        FROM category_quarter
-                        GROUP BY year_num, quarter_num
-                    )
-                    SELECT ROW_NUMBER() OVER (
-                               ORDER BY cq.year_num DESC, cq.quarter_num DESC,
-                                        cq.product_count DESC, cq.category_id
-                           ) AS row_key,
-                           CONCAT(cq.year_num, '-Q', cq.quarter_num) AS quarter_label,
-                           cq.category_name,
-                           CONCAT(cq.product_count, ' SP (', cq.dosage_count, ' dạng / ',
-                                  cq.supplier_count, ' NCC)'),
-                           CONCAT(ROUND(100.0 * cq.product_count /
-                               NULLIF(qt.total_product_count, 0), 1), '%'),
-                           CASE
-                               WHEN cq.product_count >= 5 AND cq.supplier_count >= 2
-                                   THEN 'Nhiều lựa chọn thay thế'
-                               WHEN cq.product_count >= 2
-                                   THEN 'Có thể thay thế cơ bản'
-                               ELSE 'Ít mặt hàng - Cần mở rộng'
-                           END
-                    FROM category_quarter cq
-                    JOIN quarter_totals qt
-                      ON qt.year_num = cq.year_num AND qt.quarter_num = cq.quarter_num
-                    ORDER BY cq.year_num DESC, cq.quarter_num DESC, cq.product_count DESC
-                    """);
-            case "UC-11" -> query(moduleId, """
-                    WITH supplier_month_products AS (
-                        SELECT DATE_FORMAT(gr.received_at, '%Y-%m') AS month_label,
-                               gr.supplier_id,
-                               ib.product_id
-                        FROM goods_receipts gr
-                        JOIN goods_receipt_items gri ON gri.receipt_id = gr.receipt_id
-                        JOIN inventory_batches ib ON ib.batch_id = gri.batch_id
-                        WHERE gr.status = 'RECEIVED' AND gr.is_confirmed = 1
-                        GROUP BY DATE_FORMAT(gr.received_at, '%Y-%m'), gr.supplier_id, ib.product_id
-                    ),
-                    month_totals AS (
-                        SELECT month_label, COUNT(DISTINCT product_id) AS total_product_count
-                        FROM supplier_month_products
-                        GROUP BY month_label
-                    ),
-                    supplier_month_totals AS (
-                        SELECT month_label, supplier_id, COUNT(*) AS product_count
-                        FROM supplier_month_products
-                        GROUP BY month_label, supplier_id
-                    )
-                    SELECT ROW_NUMBER() OVER (
-                               ORDER BY smt.month_label DESC, smt.product_count DESC, smt.supplier_id
-                           ) AS row_key,
-                           smt.month_label,
-                           s.supplier_name,
-                           smt.product_count AS item_count,
-                           CONCAT(ROUND(100.0 * smt.product_count /
-                               NULLIF(mt.total_product_count, 0), 1), '%'),
-                           CASE
-                               WHEN 1.0 * smt.product_count /
-                                   NULLIF(mt.total_product_count, 0) >= 0.50
-                                   THEN 'Phụ thuộc lớn (>= 50%)'
-                               WHEN 1.0 * smt.product_count /
-                                   NULLIF(mt.total_product_count, 0) >= 0.25
-                                   THEN 'Tỷ trọng trung bình'
-                               ELSE 'Phân bổ đều / Thấp'
-                           END
-                    FROM supplier_month_totals smt
-                    JOIN month_totals mt ON mt.month_label = smt.month_label
-                    JOIN suppliers s ON s.supplier_id = smt.supplier_id
-                    ORDER BY smt.month_label DESC, smt.product_count DESC
-                    """);
+            case "UC-11" -> findSupplierCoverageReport(
+                    LocalDate.now().withDayOfYear(1), LocalDate.now().plusDays(1), SupplierCoveragePeriod.MONTH);
             case "UC-12" -> query(moduleId, """
                     SELECT gr.receipt_id, gr.receipt_code, s.supplier_name,
                            DATE_FORMAT(gr.received_at, '%Y-%m-%d'),
@@ -1604,6 +1576,30 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
         }
         if ("UC-08".equals(moduleId)) {
             transaction(connection -> {
+                try (PreparedStatement product = connection.prepareStatement(
+                        "SELECT product_id FROM products WHERE product_id = ? FOR UPDATE")) {
+                    product.setLong(1, id);
+                    try (ResultSet resultSet = product.executeQuery()) {
+                        if (!resultSet.next()) {
+                            throw new IllegalArgumentException(Localization.text("Không tìm thấy sản phẩm."));
+                        }
+                    }
+                }
+                try (PreparedStatement history = connection.prepareStatement("""
+                        SELECT EXISTS (SELECT 1 FROM sale_items WHERE product_id = ?),
+                               EXISTS (SELECT 1 FROM goods_receipt_draft_items WHERE product_id = ?),
+                               EXISTS (SELECT 1 FROM inventory_batches WHERE product_id = ?)
+                        """)) {
+                    history.setLong(1, id);
+                    history.setLong(2, id);
+                    history.setLong(3, id);
+                    try (ResultSet resultSet = history.executeQuery()) {
+                        if (resultSet.next()) {
+                            requireProductHasNoOperationalHistory(
+                                    resultSet.getBoolean(1), resultSet.getBoolean(2), resultSet.getBoolean(3));
+                        }
+                    }
+                }
                 execute(connection, "DELETE FROM supplier_products WHERE product_id = ?",
                         statement -> statement.setLong(1, id));
                 execute(connection, "DELETE FROM products WHERE product_id = ?",
@@ -2455,6 +2451,14 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
         }
     }
 
+    static void requireProductHasNoOperationalHistory(
+            boolean hasSales, boolean hasReceiptDrafts, boolean hasInventoryBatches) {
+        if (hasSales || hasReceiptDrafts || hasInventoryBatches) {
+            throw new IllegalArgumentException(Localization.text(
+                    "Không thể xóa sản phẩm vì đã có đơn hàng hoặc lịch sử nhập kho, điều chỉnh hay kiểm kê."));
+        }
+    }
+
     private ModuleRow createCategory(List<String> values) {
         requireSize("UC-07", values, 3);
         if (values.get(0).isBlank()) {
@@ -2573,7 +2577,7 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
         }
     }
 
-    static java.math.BigDecimal parseUnitPrice(String raw) {
+    public static java.math.BigDecimal parseUnitPrice(String raw) {
         if (raw == null || raw.isBlank()) {
             return java.math.BigDecimal.ZERO;
         }
@@ -3110,21 +3114,27 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
     }
 
     private List<ModuleRow> query(String moduleId, String sql) {
+        return query(moduleId, sql, statement -> { });
+    }
+
+    private List<ModuleRow> query(String moduleId, String sql, Binder binder) {
         try (Connection connection = DatabaseConnection.getConnection();
-             PreparedStatement statement = connection.prepareStatement(sql);
-             ResultSet resultSet = statement.executeQuery()) {
-            List<ModuleRow> rows = new ArrayList<>();
-            int columns = resultSet.getMetaData().getColumnCount();
-            while (resultSet.next()) {
-                long id = resultSet.getLong(1);
-                List<String> values = new ArrayList<>(columns - 1);
-                for (int index = 2; index <= columns; index++) {
-                    String value = resultSet.getString(index);
-                    values.add(value == null ? "" : value);
+             PreparedStatement statement = connection.prepareStatement(sql)) {
+            binder.bind(statement);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                List<ModuleRow> rows = new ArrayList<>();
+                int columns = resultSet.getMetaData().getColumnCount();
+                while (resultSet.next()) {
+                    long id = resultSet.getLong(1);
+                    List<String> values = new ArrayList<>(columns - 1);
+                    for (int index = 2; index <= columns; index++) {
+                        String value = resultSet.getString(index);
+                        values.add(value == null ? "" : value);
+                    }
+                    rows.add(row(id, values));
                 }
-                rows.add(row(id, values));
+                return List.copyOf(rows);
             }
-            return List.copyOf(rows);
         } catch (SQLException exception) {
             throw new DataAccessException("Could not read " + moduleId + " from the provided MySQL schema.",
                     exception);

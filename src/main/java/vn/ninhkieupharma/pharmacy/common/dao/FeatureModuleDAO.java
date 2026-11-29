@@ -20,7 +20,16 @@ import java.util.Optional;
 import java.util.UUID;
 
 public interface FeatureModuleDAO {
+    enum SupplierCoveragePeriod {
+        MONTH, QUARTER, YEAR
+    }
+
     List<ModuleRow> findAll(String moduleId);
+
+    default List<ModuleRow> findSupplierCoverageReport(
+            LocalDate fromInclusive, LocalDate toExclusive, SupplierCoveragePeriod period) {
+        throw new UnsupportedOperationException("Supplier coverage reporting is not available.");
+    }
 
     default void deactivatePromotion(UUID promotionId, Optional<LocalDate> endOn) {
         ModuleRow existing = findAll("UC-18").stream()

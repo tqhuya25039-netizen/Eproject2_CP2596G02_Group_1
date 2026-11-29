@@ -4,12 +4,16 @@ import org.junit.jupiter.api.Test;
 import vn.ninhkieupharma.pharmacy.common.model.ModuleRow;
 import vn.ninhkieupharma.pharmacy.common.model.ModuleDefinition;
 import vn.ninhkieupharma.pharmacy.common.dao.FeatureModuleDAO;
+import vn.ninhkieupharma.pharmacy.common.dao.FeatureModuleDAO.SupplierCoveragePeriod;
 import vn.ninhkieupharma.pharmacy.common.repository.InMemoryModuleRepository;
 import vn.ninhkieupharma.pharmacy.common.service.ModuleCatalog;
+import vn.ninhkieupharma.pharmacy.domain.catalog.SuppliersService;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -17,10 +21,15 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FeatureServicesTest {
+    private record CoverageQuery(
+            LocalDate fromInclusive,
+            LocalDate toExclusive,
+            SupplierCoveragePeriod period) {
+    }
+
     private static final Map<String, String> REPORT_OWNERS = Map.of(
             "UC-05", "UC-04",
             "UC-06", "UC-03",
-            "UC-10", "UC-07",
             "UC-11", "UC-09",
             "UC-15", "UC-14",
             "UC-19", "UC-17");
@@ -128,30 +137,102 @@ class FeatureServicesTest {
     }
 
     @Test
-    void categoryTrendReportReflectsProductChangesAndIsReadOnly() {
+    void categoryNamesAreUniqueIgnoringCaseAndWhitespace() {
+        FeatureServices services = new FeatureServices();
+        ModuleDefinition categoriesModule = module("UC-07");
+        FeatureModuleService categories = services.forModule(categoriesModule);
+        ModuleRow created = categories.create(categoriesModule,
+                List.of("  New Category  ", "", "ACTIVE"));
+
+        assertThrows(IllegalArgumentException.class, () -> categories.create(
+                categoriesModule, List.of("new category", "", "ACTIVE")));
+        assertThrows(IllegalArgumentException.class, () -> categories.create(
+                categoriesModule, List.of("Thuoc giam dau", "", "ACTIVE")));
+        assertThrows(IllegalArgumentException.class, () -> categories.update(
+                categoriesModule, created.id(), List.of("Thuốc giảm đau", "", "ACTIVE")));
+        categories.update(categoriesModule, created.id(), List.of("Renamed", "", "ACTIVE"));
+        assertTrue(categories.findAll(categoriesModule).stream()
+                .anyMatch(row -> row.values().get(0).equals("Renamed")));
+    }
+
+    @Test
+    void supplierCoverageUsesSelectedGranularityAndInclusiveDateRange() {
         FeatureServices services = new FeatureServices();
         ModuleDefinition productsModule = module("UC-08");
-        ModuleDefinition categoryReport = module("UC-10");
         ModuleDefinition supplierReport = module("UC-11");
         FeatureModuleService products = services.forModule(productsModule);
 
         ModuleRow created = products.create(productsModule,
                 List.of("TEST02", "Test Product", "Test Category", "Tablet", "Box",
                         "12000", "No", "ACTIVE", "Test Supplier A, Test Supplier B", "0"));
-        List<ModuleRow> categoryRows = services.forModule(categoryReport).findAll(categoryReport);
-        assertTrue(categoryRows.stream()
-                .anyMatch(row -> row.values().get(1).equals("Test Category")
-                        && row.values().get(2).contains("2 NCC")));
-        List<ModuleRow> supplierRows = services.forModule(supplierReport).findAll(supplierReport);
+        SuppliersService suppliers = (SuppliersService) services.forModule(supplierReport);
+        List<ModuleRow> supplierRows = suppliers.findCoverage(
+                supplierReport, java.time.LocalDate.of(2026, 1, 15),
+                java.time.LocalDate.of(2026, 3, 10),
+                SupplierCoveragePeriod.QUARTER);
+        assertTrue(supplierRows.stream().allMatch(row -> row.values().get(0).equals("2026-Q1")));
         assertTrue(supplierRows.stream().anyMatch(row -> row.values().get(1).equals("Test Supplier A")));
         assertTrue(supplierRows.stream().anyMatch(row -> row.values().get(1).equals("Test Supplier B")));
 
-        assertThrows(IllegalStateException.class, () ->
-                services.forModule(categoryReport).create(categoryReport,
-                        List.of("Category", "1", "100%", "Stable")));
+        assertThrows(IllegalArgumentException.class, () -> suppliers.findCoverage(
+                supplierReport, java.time.LocalDate.of(2026, 3, 11),
+                java.time.LocalDate.of(2026, 3, 10),
+                SupplierCoveragePeriod.MONTH));
         products.delete(productsModule, created.id());
-        assertFalse(services.forModule(categoryReport).findAll(categoryReport).stream()
-                .anyMatch(row -> row.values().get(1).equals("Test Category")));
+    }
+
+    @Test
+    void supplierCoveragePassesInclusiveDateRangeAndGranularityToNativeDao() {
+        AtomicReference<CoverageQuery> capturedQuery = new AtomicReference<>();
+        FeatureModuleDAO nativeDAO = new FeatureModuleDAO() {
+            @Override
+            public List<ModuleRow> findAll(String moduleId) {
+                return List.of();
+            }
+
+            @Override
+            public List<ModuleRow> findSupplierCoverageReport(
+                    LocalDate fromInclusive,
+                    LocalDate toExclusive,
+                    SupplierCoveragePeriod period) {
+                capturedQuery.set(new CoverageQuery(fromInclusive, toExclusive, period));
+                return List.of();
+            }
+
+            @Override
+            public boolean supportsNativeReports() {
+                return true;
+            }
+
+            @Override
+            public void replaceAll(String moduleId, List<List<String>> values) {
+                throw new AssertionError("Native reports must not replace stored rows.");
+            }
+
+            @Override
+            public ModuleRow create(String moduleId, List<String> values) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public ModuleRow update(String moduleId, UUID rowId, List<String> values) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public void delete(String moduleId, UUID rowId) {
+                throw new UnsupportedOperationException();
+            }
+        };
+        ModuleDefinition report = module("UC-11");
+
+        new SuppliersService(nativeDAO).findCoverage(
+                report, LocalDate.of(2026, 2, 4), LocalDate.of(2026, 2, 4),
+                SupplierCoveragePeriod.YEAR);
+
+        assertEquals(new CoverageQuery(
+                LocalDate.of(2026, 2, 4), LocalDate.of(2026, 2, 5),
+                SupplierCoveragePeriod.YEAR), capturedQuery.get());
     }
 
     @Test

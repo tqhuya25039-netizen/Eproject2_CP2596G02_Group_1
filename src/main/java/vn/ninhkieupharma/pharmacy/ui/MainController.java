@@ -242,14 +242,14 @@ public class MainController {
         heading.getChildren().addAll(title, subtitle);
 
         SalesReport.Totals completedSales = featureServices.salesService().completedSalesTotals();
+        ModuleDefinition products = moduleById("UC-08");
         HBox cards = new HBox(16);
         cards.getChildren().addAll(
                 overviewCard(Localization.text("NHÂN SỰ HOẠT ĐỘNG"),
                         activeEmployeeCount() + Localization.text(" nhân viên"),
                         Localization.text("Hồ sơ đang hoạt động")),
                 overviewCard(Localization.text("SẢN PHẨM"),
-                        featureServices.forModule(ModuleCatalog.MODULES.get(7))
-                                .findAll(ModuleCatalog.MODULES.get(7)).size()
+                        featureServices.forModule(products).findAll(products).size()
                                 + Localization.text(" mặt hàng"),
                         Localization.text("Danh mục đang lưu trong MySQL")),
                 overviewCard(Localization.text("BIẾN ĐỘNG KHO"),
@@ -387,8 +387,9 @@ public class MainController {
             });
             table.getColumns().add(column);
         }
-        List<List<String>> rows = featureServices.forModule(ModuleCatalog.MODULES.get(16))
-                .findAll(ModuleCatalog.MODULES.get(16)).stream()
+        ModuleDefinition sales = moduleById("UC-17");
+        List<List<String>> rows = featureServices.forModule(sales)
+                .findAll(sales).stream()
                 .map(ModuleRow::values)
                 .filter(row -> "COMPLETED".equals(row.get(5)) || "Hoàn tất".equals(row.get(5)))
                 .limit(3)
@@ -407,6 +408,13 @@ public class MainController {
                 .filter(button -> button.getText().startsWith(moduleId + "  "))
                 .findFirst()
                 .orElse(null);
+    }
+
+    private ModuleDefinition moduleById(String moduleId) {
+        return ModuleCatalog.MODULES.stream()
+                .filter(module -> module.id().equals(moduleId))
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("Unknown module id: " + moduleId));
     }
 
     private void applyLanguage() {
@@ -464,7 +472,7 @@ public class MainController {
     }
 
     private int activeEmployeeCount() {
-        ModuleDefinition employees = ModuleCatalog.MODULES.get(0);
+        ModuleDefinition employees = moduleById("UC-01");
         return (int) featureServices.forModule(employees).findAll(employees).stream()
                 .filter(row -> row.values().stream()
                         .anyMatch(value -> value.contains("Đang hoạt động")
@@ -474,7 +482,7 @@ public class MainController {
     }
 
     private long inventoryMovementQuantity() {
-        ModuleDefinition movements = ModuleCatalog.MODULES.get(14);
+        ModuleDefinition movements = moduleById("UC-15");
         return Math.round(featureServices.forModule(movements).findAll(movements).stream()
                 .mapToDouble(row -> Double.parseDouble(row.values().get(3).replace(',', '.')))
                 .sum());
