@@ -81,6 +81,8 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
 
     private void requireSalesAdministrationAccess(String moduleId) {
         if ("UC-03".equals(moduleId)
+                || "UC-10".equals(moduleId)
+                || "UC-11".equals(moduleId)
                 || "UC-15".equals(moduleId)
                 || "UC-18".equals(moduleId)
                 || "UC-19".equals(moduleId)) {
@@ -188,6 +190,85 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
         return query("UC-11", sql, statement -> {
             statement.setDate(1, java.sql.Date.valueOf(fromInclusive));
             statement.setDate(2, java.sql.Date.valueOf(toExclusive));
+        });
+    }
+
+    @Override
+    public List<ModuleRow> findCategoryTrendReport(
+            LocalDate fromInclusive, LocalDate toExclusive, SupplierCoveragePeriod period) {
+        requireSalesAdministrationAccess("UC-10");
+        if (fromInclusive == null || toExclusive == null || period == null
+                || !fromInclusive.isBefore(toExclusive)) {
+            throw new IllegalArgumentException("The category trend date range is invalid.");
+        }
+        LocalDate firstPeriod = switch (period) {
+            case MONTH -> fromInclusive.withDayOfMonth(1);
+            case QUARTER -> fromInclusive.withMonth(((fromInclusive.getMonthValue() - 1) / 3) * 3 + 1)
+                    .withDayOfMonth(1);
+            case YEAR -> fromInclusive.withDayOfYear(1);
+        };
+        String nextPeriodExpression = switch (period) {
+            case MONTH -> "DATE_ADD(period_start, INTERVAL 1 MONTH)";
+            case QUARTER -> "DATE_ADD(period_start, INTERVAL 1 QUARTER)";
+            case YEAR -> "DATE_ADD(period_start, INTERVAL 1 YEAR)";
+        };
+        String periodLabelExpression = switch (period) {
+            case MONTH -> "DATE_FORMAT(cp.period_start, '%Y-%m')";
+            case QUARTER -> "CONCAT(YEAR(cp.period_start), '-Q', QUARTER(cp.period_start))";
+            case YEAR -> "CAST(YEAR(cp.period_start) AS CHAR)";
+        };
+        String sql = """
+                WITH RECURSIVE periods AS (
+                    SELECT CAST(? AS DATE) AS period_start
+                    UNION ALL
+                    SELECT __NEXT_PERIOD__
+                    FROM periods
+                    WHERE __NEXT_PERIOD__ < ?
+                ),
+                category_period AS (
+                    SELECT ps.period_start, c.category_id, c.category_name,
+                           COUNT(DISTINCT p.product_id) AS product_count,
+                           COUNT(DISTINCT COALESCE(NULLIF(p.dosage_form, ''), 'Mặc định')) AS dosage_count,
+                           COUNT(DISTINCT sp.supplier_id) AS supplier_count
+                    FROM periods ps
+                    JOIN products p
+                      ON p.created_at < LEAST(__NEXT_PERIOD_FOR_PRODUCTS__, ?) AND p.is_active = 1
+                    JOIN product_categories c ON c.category_id = p.category_id
+                    LEFT JOIN supplier_products sp ON sp.product_id = p.product_id
+                    GROUP BY ps.period_start, c.category_id, c.category_name
+                ),
+                period_totals AS (
+                    SELECT period_start, SUM(product_count) AS total_product_count
+                    FROM category_period
+                    GROUP BY period_start
+                )
+                SELECT ROW_NUMBER() OVER (
+                           ORDER BY cp.period_start DESC, cp.product_count DESC, cp.category_id
+                       ) AS row_key,
+                       __PERIOD_LABEL__ AS period_label,
+                       cp.category_name,
+                       CONCAT(cp.product_count, ' SP (', cp.dosage_count, ' dạng / ',
+                              cp.supplier_count, ' NCC)'),
+                       CONCAT(ROUND(100.0 * cp.product_count /
+                           NULLIF(pt.total_product_count, 0), 1), '%'),
+                       CASE
+                           WHEN cp.product_count >= 5 AND cp.supplier_count >= 2
+                               THEN 'Nhiều lựa chọn thay thế'
+                           WHEN cp.product_count >= 2
+                               THEN 'Có thể thay thế cơ bản'
+                           ELSE 'Ít mặt hàng - Cần mở rộng'
+                       END
+                FROM category_period cp
+                JOIN period_totals pt ON pt.period_start = cp.period_start
+                ORDER BY cp.period_start DESC, cp.product_count DESC, cp.category_id
+                """.replace("__NEXT_PERIOD__", nextPeriodExpression)
+                .replace("__NEXT_PERIOD_FOR_PRODUCTS__",
+                        nextPeriodExpression.replace("period_start", "ps.period_start"))
+                .replace("__PERIOD_LABEL__", periodLabelExpression);
+        return query("UC-10", sql, statement -> {
+            statement.setDate(1, java.sql.Date.valueOf(firstPeriod));
+            statement.setDate(2, java.sql.Date.valueOf(toExclusive));
+            statement.setDate(3, java.sql.Date.valueOf(toExclusive));
         });
     }
 
@@ -353,6 +434,9 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                            (SELECT COUNT(*) FROM supplier_products sp WHERE sp.supplier_id = s.supplier_id)
                     FROM suppliers s ORDER BY s.supplier_id
                     """);
+            case "UC-10" -> findCategoryTrendReport(
+                    LocalDate.now().withDayOfYear(1), LocalDate.now().plusDays(1),
+                    SupplierCoveragePeriod.QUARTER);
             case "UC-11" -> findSupplierCoverageReport(
                     LocalDate.now().withDayOfYear(1), LocalDate.now().plusDays(1), SupplierCoveragePeriod.MONTH);
             case "UC-12" -> query(moduleId, """

@@ -31,6 +31,11 @@ public interface FeatureModuleDAO {
         throw new UnsupportedOperationException("Supplier coverage reporting is not available.");
     }
 
+    default List<ModuleRow> findCategoryTrendReport(
+            LocalDate fromInclusive, LocalDate toExclusive, SupplierCoveragePeriod period) {
+        throw new UnsupportedOperationException("Category trend reporting is not available.");
+    }
+
     default void deactivatePromotion(UUID promotionId, Optional<LocalDate> endOn) {
         ModuleRow existing = findAll("UC-18").stream()
                 .filter(row -> row.id().equals(promotionId))

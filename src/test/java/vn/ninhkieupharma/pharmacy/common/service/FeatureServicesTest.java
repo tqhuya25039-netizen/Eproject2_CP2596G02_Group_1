@@ -30,6 +30,7 @@ class FeatureServicesTest {
     private static final Map<String, String> REPORT_OWNERS = Map.of(
             "UC-05", "UC-04",
             "UC-06", "UC-03",
+            "UC-10", "UC-09",
             "UC-11", "UC-09",
             "UC-15", "UC-14",
             "UC-19", "UC-17");
@@ -182,6 +183,30 @@ class FeatureServicesTest {
     }
 
     @Test
+    void categoryTrendUsesSelectedGranularityAndInclusiveDateRange() {
+        FeatureServices services = new FeatureServices();
+        ModuleDefinition report = module("UC-10");
+        SuppliersService suppliers = (SuppliersService) services.forModule(report);
+
+        List<ModuleRow> quarters = suppliers.findCategoryTrend(
+                report, LocalDate.of(2026, 1, 15), LocalDate.of(2026, 4, 10),
+                SupplierCoveragePeriod.QUARTER);
+        assertEquals(10, quarters.size());
+        assertTrue(quarters.stream().anyMatch(row -> row.values().get(0).equals("2026-Q1")));
+        assertTrue(quarters.stream().anyMatch(row -> row.values().get(0).equals("2026-Q2")));
+
+        List<ModuleRow> months = suppliers.findCategoryTrend(
+                report, LocalDate.of(2026, 1, 15), LocalDate.of(2026, 2, 5),
+                SupplierCoveragePeriod.MONTH);
+        assertTrue(months.stream().anyMatch(row -> row.values().get(0).equals("2026-01")));
+        assertTrue(months.stream().anyMatch(row -> row.values().get(0).equals("2026-02")));
+
+        assertThrows(IllegalArgumentException.class, () -> suppliers.findCategoryTrend(
+                report, LocalDate.of(2026, 4, 11), LocalDate.of(2026, 4, 10),
+                SupplierCoveragePeriod.QUARTER));
+    }
+
+    @Test
     void supplierCoveragePassesInclusiveDateRangeAndGranularityToNativeDao() {
         AtomicReference<CoverageQuery> capturedQuery = new AtomicReference<>();
         FeatureModuleDAO nativeDAO = new FeatureModuleDAO() {
@@ -192,6 +217,15 @@ class FeatureServicesTest {
 
             @Override
             public List<ModuleRow> findSupplierCoverageReport(
+                    LocalDate fromInclusive,
+                    LocalDate toExclusive,
+                    SupplierCoveragePeriod period) {
+                capturedQuery.set(new CoverageQuery(fromInclusive, toExclusive, period));
+                return List.of();
+            }
+
+            @Override
+            public List<ModuleRow> findCategoryTrendReport(
                     LocalDate fromInclusive,
                     LocalDate toExclusive,
                     SupplierCoveragePeriod period) {
@@ -233,6 +267,14 @@ class FeatureServicesTest {
         assertEquals(new CoverageQuery(
                 LocalDate.of(2026, 2, 4), LocalDate.of(2026, 2, 5),
                 SupplierCoveragePeriod.YEAR), capturedQuery.get());
+
+        ModuleDefinition categoryReport = module("UC-10");
+        new SuppliersService(nativeDAO).findCategoryTrend(
+                categoryReport, LocalDate.of(2026, 2, 4), LocalDate.of(2026, 2, 4),
+                SupplierCoveragePeriod.QUARTER);
+        assertEquals(new CoverageQuery(
+                LocalDate.of(2026, 2, 4), LocalDate.of(2026, 2, 5),
+                SupplierCoveragePeriod.QUARTER), capturedQuery.get());
     }
 
     @Test

@@ -25,6 +25,8 @@ class SalesAdministrationAccessTest {
         RelationalFeatureModuleDAO dao = new RelationalFeatureModuleDAO(user(UserRole.STAFF, true));
 
         assertThrows(SecurityException.class, () -> dao.findAll("UC-18"));
+        assertThrows(SecurityException.class, () -> dao.findAll("UC-10"));
+        assertThrows(SecurityException.class, () -> dao.findAll("UC-11"));
         assertThrows(SecurityException.class, () -> dao.create("UC-18", List.of()));
         assertThrows(SecurityException.class, () -> dao.update("UC-18", PROMOTION_ID, List.of()));
         assertThrows(SecurityException.class, () -> dao.delete("UC-18", PROMOTION_ID));
@@ -47,7 +49,7 @@ class SalesAdministrationAccessTest {
                 () -> services.salesService().salesReport(SalesReport.Period.MONTH, 2026, 11));
         assertThrows(SecurityException.class, services.salesService()::salesReportOptions);
         assertThrows(SecurityException.class, () -> services.salesService().salesReport(REPORT_FILTER));
-        for (String moduleId : List.of("UC-18", "UC-19")) {
+        for (String moduleId : List.of("UC-10", "UC-11", "UC-18", "UC-19")) {
             var module = ModuleCatalog.MODULES.stream()
                     .filter(candidate -> candidate.id().equals(moduleId))
                     .findFirst()

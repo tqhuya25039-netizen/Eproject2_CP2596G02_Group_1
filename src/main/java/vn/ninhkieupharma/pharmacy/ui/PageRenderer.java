@@ -346,6 +346,9 @@ public class PageRenderer {
             configureSalesReport(page, module);
             return page;
         }
+        if ("UC-10".equals(module.id())) {
+            return renderCombinedSupplierReport(module, title, description);
+        }
 
         FeatureModuleService featureService = featureServices.forModule(module);
         TextField search = new TextField();
@@ -913,6 +916,91 @@ public class PageRenderer {
                 page.getChildren().addAll(title, description, supportNote, actions, renderedTable.table());
             }
         }
+        return page;
+    }
+
+    private Node renderCombinedSupplierReport(
+            ModuleDefinition module, Label title, Label description) {
+        FeatureModuleService featureService = featureServices.forModule(module);
+        SuppliersService suppliersService = (SuppliersService) featureService;
+        ModuleDefinition supplierModule = Localization.localize(ModuleCatalog.MODULES.stream()
+                .filter(candidate -> candidate.id().equals("UC-11"))
+                .findFirst()
+                .orElseThrow());
+
+        SupplierCoverageFilters categoryFilters = createSupplierCoverageFilters();
+        categoryFilters.period().setValue(SupplierCoveragePeriod.QUARTER);
+        LocalDate today = LocalDate.now();
+        categoryFilters.from().setValue(today.withDayOfYear(1));
+        categoryFilters.to().setValue(today);
+        List<ModuleRow> categoryRows = suppliersService.findCategoryTrend(
+                module, categoryFilters.from().getValue(), categoryFilters.to().getValue(),
+                categoryFilters.period().getValue());
+        RenderedTable categoryTable = createTable(module, featureService, categoryRows);
+        FlowPane categoryCharts = createReportCharts(module, featureService, categoryRows);
+        categoryCharts.getStyleClass().add("report-chart-row");
+
+        RenderedTable coverageTable = createTable(supplierModule, featureService, List.of());
+        FlowPane coverageCharts = new FlowPane(16, 16);
+        coverageCharts.getStyleClass().add("report-chart-row");
+        SupplierCoverageFilters coverageFilters = createSupplierCoverageFilters();
+        coverageFilters.from().setValue(today.withDayOfYear(1));
+        coverageFilters.to().setValue(today);
+        applySupplierCoverageFilters(supplierModule, suppliersService, coverageTable,
+                new TextField(), coverageFilters, coverageCharts);
+
+        TextField categorySearch = new TextField();
+        categorySearch.setPromptText(Localization.text("Tìm theo mã, tên hoặc nội dung..."));
+        categorySearch.getStyleClass().add("search-input");
+        categorySearch.textProperty().addListener((observable, oldValue, newValue) ->
+                applyFilters(categoryTable.filteredRows(), categorySearch, List.of()));
+        categoryFilters.applyButton().setOnAction(event -> applyCategoryTrendFilters(
+                module, suppliersService, categoryTable, categorySearch,
+                categoryFilters, categoryCharts));
+        Button categoryExport = new Button(Localization.text("Xuất báo cáo"));
+        categoryExport.getStyleClass().add("button-secondary");
+        categoryExport.setOnAction(event -> exportReport(
+                module, categoryTable.filteredRows(), categoryTable.table().getScene().getWindow()));
+        Button categoryRefresh = new Button(Localization.text("Làm mới"));
+        categoryRefresh.getStyleClass().add("button-secondary");
+        categoryRefresh.setOnAction(event -> applyCategoryTrendFilters(
+                module, suppliersService, categoryTable, categorySearch,
+                categoryFilters, categoryCharts));
+        FlowPane categoryActions = new FlowPane(
+                12, 8, categorySearch, categoryFilters.container(), categoryExport, categoryRefresh);
+        categoryActions.getStyleClass().add("action-bar");
+
+        TextField coverageSearch = new TextField();
+        coverageSearch.setPromptText(Localization.text("Tìm theo mã, tên hoặc nội dung..."));
+        coverageSearch.getStyleClass().add("search-input");
+        coverageSearch.textProperty().addListener((observable, oldValue, newValue) ->
+                applySupplierCoverageSearch(coverageTable.filteredRows(), coverageSearch));
+        coverageFilters.applyButton().setOnAction(event -> applySupplierCoverageFilters(
+                supplierModule, suppliersService, coverageTable, coverageSearch,
+                coverageFilters, coverageCharts));
+        Button coverageExport = new Button(Localization.text("Xuất báo cáo"));
+        coverageExport.getStyleClass().add("button-secondary");
+        coverageExport.setOnAction(event -> exportReport(
+                supplierModule, coverageTable.filteredRows(),
+                coverageTable.table().getScene().getWindow()));
+        Button coverageRefresh = new Button(Localization.text("Làm mới"));
+        coverageRefresh.getStyleClass().add("button-secondary");
+        coverageRefresh.setOnAction(event -> applySupplierCoverageFilters(
+                supplierModule, suppliersService, coverageTable, coverageSearch,
+                coverageFilters, coverageCharts));
+        FlowPane coverageActions = new FlowPane(
+                12, 8, coverageSearch, coverageFilters.container(), coverageExport, coverageRefresh);
+        coverageActions.getStyleClass().add("action-bar");
+
+        Label categoryHeading = new Label(Localization.text("Xu hướng ngành hàng"));
+        categoryHeading.getStyleClass().add("page-title");
+        Label coverageHeading = new Label(Localization.text("Độ phủ nhà cung cấp"));
+        coverageHeading.getStyleClass().add("page-title");
+        VBox page = new VBox(22, title, description, categoryHeading, categoryActions,
+                categoryCharts, categoryTable.table(), coverageHeading, coverageActions,
+                coverageCharts, coverageTable.table());
+        page.getStyleClass().add("page");
+        page.setPadding(new Insets(28, 36, 36, 36));
         return page;
     }
 
@@ -2481,6 +2569,16 @@ public class PageRenderer {
                 charts.getChildren().add(chartCard("Biểu đồ hình bánh: Tỷ trọng nhà cung cấp",
                         pieChart("Nhà cung cấp", seriesPairs(data.dimensions(), data.latestPeriodTotals()))));
             }
+            case "UC-10" -> {
+                List<ModuleRow> rows = coverageRows == null ? featureService.findAll(module) : coverageRows;
+                TrendChartData data = createTrendChartData(rows, 0, 1);
+                charts.getChildren().add(chartCard("Số mặt hàng theo quý và danh mục",
+                        barChart("Quý", "Số mặt hàng", data.periods(), data.series())));
+                charts.getChildren().add(chartCard("Xu hướng ngành hàng theo quý",
+                        lineChart("Quý", "Số mặt hàng", data.periods(), data.series())));
+                charts.getChildren().add(chartCard("Tỷ trọng danh mục trong quý gần nhất",
+                        pieChart("Danh mục", seriesPairs(data.dimensions(), data.latestPeriodTotals()))));
+            }
             case "UC-15" -> {
                 List<ModuleRow> movementRows = featureService.findAll(module);
                 Map<String, Double> quantitiesByType = new LinkedHashMap<>();
@@ -2732,6 +2830,41 @@ public class PageRenderer {
             return (query.isBlank() || searchableRow.contains(query))
                     && criteria.stream().allMatch(searchableRow::contains);
         });
+    }
+
+    private void applyCategoryTrendFilters(
+            ModuleDefinition module,
+            SuppliersService service,
+            RenderedTable renderedTable,
+            TextField search,
+            SupplierCoverageFilters filters,
+            FlowPane charts) {
+        LocalDate from = filters.from().getValue();
+        LocalDate to = filters.to().getValue();
+        if (from == null || to == null || filters.period().getValue() == null) {
+            showInformation(
+                    Localization.text("Bộ lọc báo cáo không hợp lệ."),
+                    Localization.text("Hãy chọn kỳ báo cáo và khoảng ngày."));
+            return;
+        }
+        if (to.isBefore(from)) {
+            showInformation(
+                    Localization.text("Bộ lọc báo cáo không hợp lệ."),
+                    Localization.text("Ngày kết thúc phải từ ngày bắt đầu trở đi."));
+            return;
+        }
+        try {
+            List<ModuleRow> rows = service.findCategoryTrend(
+                    module, from, to, filters.period().getValue());
+            renderedTable.source().setAll(rows);
+            applyFilters(renderedTable.filteredRows(), search, List.of());
+            charts.getChildren().setAll(createReportCharts(module, service, rows).getChildren());
+        } catch (IllegalArgumentException | IllegalStateException | SecurityException
+                 | DataAccessException exception) {
+            showInformation(
+                    Localization.text("Không thể tải báo cáo xu hướng ngành hàng."),
+                    Localization.text(exception.getMessage()));
+        }
     }
 
     private void applySupplierCoverageFilters(

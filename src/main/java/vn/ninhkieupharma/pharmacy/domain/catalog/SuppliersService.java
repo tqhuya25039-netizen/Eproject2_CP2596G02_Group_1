@@ -25,12 +25,17 @@ public final class SuppliersService extends AbstractFeatureModuleService {
     private final FeatureModuleDAO repository;
 
     public SuppliersService(FeatureModuleDAO repository) {
-        super(repository, Set.of("UC-09", "UC-11"));
+        super(repository, Set.of("UC-09", "UC-10", "UC-11"));
         this.repository = repository;
     }
 
     @Override
     public List<ModuleRow> findAll(ModuleDefinition module) {
+        if (module.id().equals("UC-10")) {
+            LocalDate today = LocalDate.now();
+            return findCategoryTrend(
+                    module, today.withDayOfYear(1), today, SupplierCoveragePeriod.QUARTER);
+        }
         if (module.id().equals("UC-11")) {
             LocalDate today = LocalDate.now();
             return findCoverage(module, today.withDayOfYear(1), today, SupplierCoveragePeriod.MONTH);
@@ -39,6 +44,40 @@ public final class SuppliersService extends AbstractFeatureModuleService {
             return super.findAll(module);
         }
         return suppliersWithProductCounts(module);
+    }
+
+    public List<ModuleRow> findCategoryTrend(
+            ModuleDefinition module,
+            LocalDate fromInclusive,
+            LocalDate toInclusive,
+            SupplierCoveragePeriod period) {
+        if (!module.id().equals("UC-10")) {
+            throw new IllegalArgumentException("Category trends are only available for UC-10.");
+        }
+        if (fromInclusive == null || toInclusive == null || period == null) {
+            throw new IllegalArgumentException("Choose a period and both date bounds.");
+        }
+        if (toInclusive.isBefore(fromInclusive)) {
+            throw new IllegalArgumentException("The end date must be on or after the start date.");
+        }
+        if (repository.supportsNativeReports()) {
+            return repository.findCategoryTrendReport(
+                    fromInclusive, toInclusive.plusDays(1), period);
+        }
+
+        List<ModuleRow> categories = repository.findAll("UC-10");
+        List<ModuleRow> rows = new ArrayList<>();
+        for (LocalDate start = periodStart(fromInclusive, period);
+                !start.isAfter(toInclusive);
+                start = nextPeriod(start, period)) {
+            String periodLabel = periodLabel(start, period);
+            for (ModuleRow category : categories) {
+                List<String> values = new ArrayList<>(category.values());
+                values.set(0, periodLabel);
+                rows.add(new ModuleRow(UUID.randomUUID(), values));
+            }
+        }
+        return List.copyOf(rows);
     }
 
     public List<ModuleRow> findCoverage(

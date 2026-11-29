@@ -10,6 +10,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LocalizationTest {
     @Test
+    void dashboardNavigationIsLocalizedInEnglish() {
+        boolean originalLanguage = Localization.isEnglish();
+        try {
+            if (!originalLanguage) {
+                Localization.toggleLanguage();
+            }
+            assertEquals("Dashboard", Localization.text("Tổng quan"));
+        } finally {
+            if (Localization.isEnglish() != originalLanguage) {
+                Localization.toggleLanguage();
+            }
+        }
+    }
+
+    @Test
     void goodsReceiptLineDescriptionIsLocalizedWithoutReceiptWording() {
         String vietnamese = "Mỗi dòng hàng ghi nhận sản phẩm, mã lô, hạn sử dụng, vị trí lưu kho, số lượng và giá nhập.";
         boolean originalLanguage = Localization.isEnglish();
@@ -55,7 +70,7 @@ class LocalizationTest {
                 Localization.toggleLanguage();
             }
             ModuleCatalog.MODULES.stream()
-                    .filter(module -> Set.of("UC-07", "UC-08", "UC-09", "UC-11").contains(module.id()))
+                    .filter(module -> Set.of("UC-07", "UC-08", "UC-09", "UC-10", "UC-11").contains(module.id()))
                     .map(Localization::localize)
                     .flatMap(module -> Stream.of(
                             Stream.of(module.title(), module.group(), module.description(), module.actionLabel()),

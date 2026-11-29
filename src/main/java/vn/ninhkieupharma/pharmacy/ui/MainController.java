@@ -154,13 +154,14 @@ public class MainController {
 
     private void buildNavigation() {
         navigation.getChildren().clear();
-        Button dashboardButton = navigationButton("Tổng quan");
+        Button dashboardButton = navigationButton(Localization.text("Tổng quan"));
         dashboardButton.setOnAction(event -> showDashboard());
         navigation.getChildren().add(dashboardButton);
 
         for (String group : ModuleCatalog.GROUPS) {
             List<ModuleDefinition> groupModules = ModuleCatalog.MODULES.stream()
                     .filter(module -> module.group().equals(group))
+                    .filter(module -> !"UC-11".equals(module.id()))
                     .filter(module -> role == UserRole.ADMIN || module.staffAccessible())
                     .toList();
             if (groupModules.isEmpty()) {
