@@ -20,20 +20,29 @@ import java.util.Set;
 import java.util.UUID;
 
 public final class AttendanceService extends AbstractFeatureModuleService {
-<<<<<<< HEAD
     private static final DateTimeFormatter ISO_DATE_TIME =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
     private static final DateTimeFormatter VIETNAMESE_DATE_TIME =
             DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm");
     private static final DateTimeFormatter VIETNAMESE_TIME_DATE =
             DateTimeFormatter.ofPattern("H:mm dd/MM/yyyy");
-=======
->>>>>>> c910dd9e5d0954962f081bf169ddcba5f6adf653
     private final FeatureModuleDAO repository;
 
     public AttendanceService(FeatureModuleDAO repository) {
         super(repository, Set.of("UC-04", "UC-05"));
         this.repository = repository;
+    }
+
+    public String findCurrentEmployeeName() {
+        return repository.findCurrentEmployeeName();
+    }
+
+    public ModuleRow clockIn() {
+        return repository.clockIn();
+    }
+
+    public ModuleRow clockOut() {
+        return repository.clockOut();
     }
 
     @Override
@@ -67,13 +76,43 @@ public final class AttendanceService extends AbstractFeatureModuleService {
     @Override
     public ModuleRow create(ModuleDefinition module, List<String> values) {
         validateTimes(values);
-        return super.create(module, values);
+        return super.create(module, normalizeTimes(values));
     }
 
     @Override
     public ModuleRow update(ModuleDefinition module, UUID rowId, List<String> values) {
         validateTimes(values);
-        return super.update(module, rowId, values);
+        return super.update(module, rowId, normalizeTimes(values));
+    }
+
+    private List<String> normalizeTimes(List<String> values) {
+        if (values.size() < 4) {
+            return values;
+        }
+        List<String> normalized = new ArrayList<>(values);
+        normalized.set(2, normalizeAttendanceTime(values.get(2), false));
+        normalized.set(3, normalizeAttendanceTime(values.get(3), true));
+        return List.copyOf(normalized);
+    }
+
+    private String normalizeAttendanceTime(String value, boolean allowMissing) {
+        if (allowMissing && (value == null || value.isBlank() || value.equals("—"))) {
+            return value == null ? "" : value;
+        }
+        if (value == null) {
+            return "";
+        }
+        try {
+            if (value.matches("\\d{1,2}:\\d{2}")) {
+                return value;
+            }
+            return parseAttendanceDateTime(value).format(ISO_DATE_TIME);
+        } catch (DateTimeParseException exception) {
+            throw new IllegalArgumentException(
+                    Localization.text("Time must use H:mm, HH:mm dd/MM/yyyy, dd/MM/yyyy HH:mm, "
+                            + "or YYYY-MM-DD HH:mm format: ") + value,
+                    exception);
+        }
     }
 
     private void validateTimes(List<String> values) {
@@ -95,13 +134,9 @@ public final class AttendanceService extends AbstractFeatureModuleService {
             parseAttendanceTime(value);
         } catch (DateTimeParseException exception) {
             throw new IllegalArgumentException(
-<<<<<<< HEAD
                     Localization.text("Time must use H:mm, HH:mm dd/MM/yyyy, dd/MM/yyyy HH:mm, "
                             + "or YYYY-MM-DD HH:mm format: ")
                             + value,
-=======
-                    Localization.text("Time must use H:mm or YYYY-MM-DD HH:mm format: ") + value,
->>>>>>> c910dd9e5d0954962f081bf169ddcba5f6adf653
                     exception);
         }
     }
@@ -114,13 +149,23 @@ public final class AttendanceService extends AbstractFeatureModuleService {
                 return LocalDateTime.parse(value, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
                         .toLocalTime();
             } catch (DateTimeParseException dateTimeException) {
-                dateTimeException.addSuppressed(timeException);
-                throw dateTimeException;
+                try {
+                    return LocalDateTime.parse(value, DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))
+                            .toLocalTime();
+                } catch (DateTimeParseException vietnameseException) {
+                    try {
+                        return LocalDateTime.parse(value, DateTimeFormatter.ofPattern("H:mm dd/MM/yyyy"))
+                                .toLocalTime();
+                    } catch (DateTimeParseException timeFirstException) {
+                        vietnameseException.addSuppressed(timeException);
+                        timeFirstException.addSuppressed(dateTimeException);
+                        throw timeFirstException;
+                    }
+                }
             }
         }
     }
 
-<<<<<<< HEAD
     private LocalDateTime parseAttendanceDateTime(String value) {
         try {
             return LocalDateTime.parse(value, ISO_DATE_TIME);
@@ -138,9 +183,6 @@ public final class AttendanceService extends AbstractFeatureModuleService {
             }
         }
     }
-
-=======
->>>>>>> c910dd9e5d0954962f081bf169ddcba5f6adf653
     private double workedHours(ModuleRow row) {
         List<String> values = row.values();
         if (values.get(2).isBlank() || values.get(3).isBlank() || values.get(3).equals("—")) {
@@ -159,12 +201,8 @@ public final class AttendanceService extends AbstractFeatureModuleService {
             }
         } catch (DateTimeParseException exception) {
             throw new IllegalArgumentException(
-<<<<<<< HEAD
                     Localization.text("Attendance times must use H:mm, HH:mm dd/MM/yyyy, "
                             + "dd/MM/yyyy HH:mm, or YYYY-MM-DD HH:mm format: ")
-=======
-                    Localization.text("Attendance times must use H:mm or YYYY-MM-DD HH:mm format: ")
->>>>>>> c910dd9e5d0954962f081bf169ddcba5f6adf653
                             + values.get(2) + "–" + values.get(3),
                     exception);
         }

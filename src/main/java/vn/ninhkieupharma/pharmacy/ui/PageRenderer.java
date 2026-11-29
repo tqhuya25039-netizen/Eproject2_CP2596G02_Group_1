@@ -76,6 +76,10 @@ import vn.ninhkieupharma.pharmacy.common.auth.UserRole;
 import vn.ninhkieupharma.pharmacy.common.dao.DataAccessException;
 import vn.ninhkieupharma.pharmacy.common.dao.InventoryWorkflowDAO;
 import vn.ninhkieupharma.pharmacy.domain.inventory.InventoryWorkflowService;
+import vn.ninhkieupharma.pharmacy.domain.hr.StoreScheduleService;
+import vn.ninhkieupharma.pharmacy.domain.hr.AvailabilityService;
+import vn.ninhkieupharma.pharmacy.domain.hr.AttendanceService;
+import vn.ninhkieupharma.pharmacy.domain.hr.AvailabilitySlot;
 import vn.ninhkieupharma.pharmacy.domain.sales.PromotionsLoyaltyService;
 import vn.ninhkieupharma.pharmacy.domain.sales.CustomerBirthDate;
 import vn.ninhkieupharma.pharmacy.domain.sales.CustomerLoyaltyService;
@@ -102,10 +106,15 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.NumberFormat;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.DayOfWeek;
 import java.time.YearMonth;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.TemporalAdjusters;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -124,7 +133,6 @@ import java.util.stream.IntStream;
 import javafx.util.StringConverter;
 
 public class PageRenderer {
-<<<<<<< HEAD
     private static final DateTimeFormatter VIETNAMESE_DATE_FORMAT =
             DateTimeFormatter.ofPattern("dd/MM/yyyy");
     private static final DateTimeFormatter VIETNAMESE_DATE_TIME_FORMAT =
@@ -140,7 +148,6 @@ public class PageRenderer {
                     .appendPattern(":ss")
                     .optionalEnd()
                     .toFormatter();
-=======
     private enum ReportRange {
         CUSTOM("Khoảng ngày", null),
         MONTH("Tháng", SalesReport.Period.MONTH),
@@ -178,7 +185,6 @@ public class PageRenderer {
 
     private record ReportDates(LocalDate from, LocalDate to) {
     }
->>>>>>> c910dd9e5d0954962f081bf169ddcba5f6adf653
 
     private record RenderedTable(
             TableView<ModuleRow> table,
@@ -675,6 +681,105 @@ public class PageRenderer {
             });
             actions.getChildren().addAll(
                     stocktakeButton, confirmButton, editButton, cancelStocktakeButton, detailsButton);
+        } else if ("UC-02".equals(module.id())) {
+            if (userRole == UserRole.STAFF) {
+                Button registerButton = new Button(Localization.text("Đăng ký lịch tuần"));
+                registerButton.getStyleClass().add("button-primary");
+                registerButton.setOnAction(event -> createWeeklyAvailabilityDialog(
+                        module, (AvailabilityService) featureService, featureService, renderedTable));
+                Button editButton = new Button(Localization.text("Chỉnh sửa"));
+                editButton.getStyleClass().add("button-secondary");
+                editButton.disableProperty().bind(
+                        renderedTable.table().getSelectionModel().selectedItemProperty().isNull());
+                editButton.setOnAction(event -> {
+                    ModuleRow selected = renderedTable.table().getSelectionModel().getSelectedItem();
+                    if (selected != null) {
+                        editRow(module, featureService, selected)
+                                .ifPresent(values -> runMutation(
+                                        () -> featureService.update(module, selected.id(), values),
+                                        () -> refreshRows(renderedTable, featureService, module)));
+                    }
+                });
+                actions.getChildren().addAll(registerButton, editButton);
+
+                Button deleteButton = new Button(Localization.text("Xóa"));
+                deleteButton.getStyleClass().add("button-secondary");
+                deleteButton.disableProperty().bind(
+                        renderedTable.table().getSelectionModel().selectedItemProperty().isNull());
+                deleteButton.setOnAction(event -> {
+                    ModuleRow selected = renderedTable.table().getSelectionModel().getSelectedItem();
+                    if (selected != null && confirmDelete(module)) {
+                        runMutation(() -> featureService.delete(module, selected.id()),
+                                () -> refreshRows(renderedTable, featureService, module));
+                    }
+                });
+                actions.getChildren().add(deleteButton);
+            }
+        } else if ("UC-03".equals(module.id())) {
+            if (userRole == UserRole.ADMIN) {
+                Button addButton = new Button(module.actionLabel());
+                addButton.getStyleClass().add("button-primary");
+                addButton.setOnAction(event -> editRow(module, featureService, null)
+                        .ifPresent(values -> runMutation(() -> featureService.create(module, values),
+                                () -> refreshRows(renderedTable, featureService, module))));
+                Button confirmButton = new Button(Localization.text("Xác nhận lịch"));
+                confirmButton.getStyleClass().add("button-primary");
+                Button editButton = new Button(Localization.text("Chỉnh sửa"));
+                editButton.getStyleClass().add("button-secondary");
+                Button deleteButton = new Button(Localization.text("Xóa"));
+                deleteButton.getStyleClass().add("button-secondary");
+                javafx.beans.value.ObservableValue<ModuleRow> selectedSchedule =
+                        renderedTable.table().getSelectionModel().selectedItemProperty();
+                Runnable updateScheduleActions = () -> {
+                    ModuleRow selected = renderedTable.table().getSelectionModel().getSelectedItem();
+                    boolean waiting = selected != null
+                            && ("PLANNED".equalsIgnoreCase(selected.values().get(3))
+                            || "CHỜ".equalsIgnoreCase(selected.values().get(3)));
+                    confirmButton.setDisable(!waiting);
+                    editButton.setDisable(!waiting);
+                    deleteButton.setDisable(!waiting);
+                };
+                selectedSchedule.addListener((observable, oldValue, newValue) -> updateScheduleActions.run());
+                updateScheduleActions.run();
+                confirmButton.setOnAction(event -> {
+                    ModuleRow selected = renderedTable.table().getSelectionModel().getSelectedItem();
+                    if (selected != null) {
+                        runMutation(
+                                () -> ((StoreScheduleService) featureService)
+                                        .confirmScheduleWeek(selected.id()),
+                                () -> refreshRows(renderedTable, featureService, module));
+                    }
+                });
+                editButton.setOnAction(event -> {
+                    ModuleRow selected = renderedTable.table().getSelectionModel().getSelectedItem();
+                    if (selected != null) {
+                        editRow(module, featureService, selected)
+                                .ifPresent(values -> runMutation(
+                                        () -> featureService.update(module, selected.id(), values),
+                                        () -> refreshRows(renderedTable, featureService, module)));
+                    }
+                });
+                deleteButton.setOnAction(event -> {
+                    ModuleRow selected = renderedTable.table().getSelectionModel().getSelectedItem();
+                    if (selected != null && confirmDelete(module)) {
+                        runMutation(() -> featureService.delete(module, selected.id()),
+                                () -> refreshRows(renderedTable, featureService, module));
+                    }
+                });
+                actions.getChildren().addAll(addButton, confirmButton, editButton, deleteButton);
+            }
+        } else if ("UC-04".equals(module.id()) && userRole == UserRole.STAFF) {
+            Button clockInButton = new Button(Localization.text("Chấm công vào"));
+            clockInButton.getStyleClass().add("button-primary");
+            clockInButton.setOnAction(event -> runMutation(
+                    () -> ((AttendanceService) featureService).clockIn(),
+                    () -> refreshRows(renderedTable, featureService, module)));
+            Button clockOutButton = new Button(Localization.text("Chấm công ra"));
+            clockOutButton.getStyleClass().add("button-secondary");
+            clockOutButton.setOnAction(event -> runMutation(
+                    () -> ((AttendanceService) featureService).clockOut(),
+                    () -> refreshRows(renderedTable, featureService, module)));
+            actions.getChildren().addAll(clockInButton, clockOutButton);
         } else if (canWriteModule(module.id(), userRole)) {
             Button addButton = new Button(module.actionLabel());
             addButton.getStyleClass().add("button-primary");
@@ -688,7 +793,7 @@ public class PageRenderer {
             }
 
             actions.getChildren().add(addButton);
-            if (!"UC-01".equals(module.id())) {
+            {
                 Button editButton = new Button(Localization.text("Chỉnh sửa"));
                 editButton.getStyleClass().add("button-secondary");
                 if (!"UC-13".equals(module.id())) {
@@ -840,7 +945,9 @@ public class PageRenderer {
             page.getChildren().addAll(title, description);
             if (!"UC-10".equals(module.id())
                     && !"UC-11".equals(module.id())
-                    && !"UC-15".equals(module.id())) {
+                    && !"UC-15".equals(module.id())
+                    && !"UC-05".equals(module.id())
+                    && !"UC-06".equals(module.id())) {
                 page.getChildren().add(createReportSummary(module, featureService));
             }
             page.getChildren().addAll(
@@ -877,7 +984,6 @@ public class PageRenderer {
         return page;
     }
 
-<<<<<<< HEAD
     private void createWeeklyAvailabilityDialog(
             ModuleDefinition module,
             AvailabilityService availabilityService,
@@ -894,6 +1000,18 @@ public class PageRenderer {
         employee.getItems().setAll(availabilityService.findActiveEmployeeNames());
         employee.setPromptText(Localization.text("Chọn nhân viên"));
         employee.setMaxWidth(Double.MAX_VALUE);
+        if (userRole == UserRole.STAFF) {
+            try {
+                String currentEmployee = availabilityService.findCurrentEmployeeName();
+                employee.setValue(currentEmployee);
+                employee.setDisable(true);
+            } catch (IllegalArgumentException | IllegalStateException | SecurityException
+                     | vn.ninhkieupharma.pharmacy.common.dao.DataAccessException exception) {
+                showInformation(Localization.text("Không thể xác định nhân viên"),
+                        Localization.text(exception.getMessage()));
+                return;
+            }
+        }
 
         LocalDate today = VietnamDate.today();
         DatePicker weekDate = schedulingDatePicker(today);
@@ -912,63 +1030,50 @@ public class PageRenderer {
                     + start.format(VIETNAMESE_DATE_FORMAT) + " – "
                     + end.format(VIETNAMESE_DATE_FORMAT));
         };
-        String[] dayNames = {
-                "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"
+        String[] shiftNames = {"Ca sáng", "Ca chiều", "Ca tối"};
+        java.time.LocalTime[] shiftStarts = {
+                java.time.LocalTime.of(7, 0),
+                java.time.LocalTime.of(13, 0),
+                java.time.LocalTime.of(17, 0)
         };
-        List<CheckBox> availableDays = new ArrayList<>();
-        List<TextField> startTimes = new ArrayList<>();
-        List<TextField> endTimes = new ArrayList<>();
+        java.time.LocalTime[] shiftEnds = {
+                java.time.LocalTime.of(12, 0),
+                java.time.LocalTime.of(17, 0),
+                java.time.LocalTime.of(22, 0)
+        };
+        List<CheckBox> availableShifts = new ArrayList<>();
         GridPane availabilityGrid = new GridPane();
         availabilityGrid.setHgap(12);
         availabilityGrid.setVgap(8);
-        Label startHeading = new Label(Localization.text("Giờ bắt đầu"));
-        Label endHeading = new Label(Localization.text("Giờ kết thúc"));
-        availabilityGrid.add(startHeading, 1, 0);
-        availabilityGrid.add(endHeading, 2, 0);
-        for (int day = 0; day < dayNames.length; day++) {
-            CheckBox available = new CheckBox(Localization.text(dayNames[day]));
-            TextField start = new TextField("08:00");
-            TextField end = new TextField("17:00");
-            start.setPrefColumnCount(6);
-            end.setPrefColumnCount(6);
-            availableDays.add(available);
-            startTimes.add(start);
-            endTimes.add(end);
-            availabilityGrid.add(available, 0, day + 1);
-            availabilityGrid.add(start, 1, day + 1);
-            availabilityGrid.add(end, 2, day + 1);
+        for (int column = 0; column < shiftNames.length; column++) {
+            CheckBox available = new CheckBox(Localization.text(shiftNames[column])
+                    + " (" + shiftStarts[column] + "–" + shiftEnds[column] + ")");
+            available.setSelected(true);
+            availableShifts.add(available);
+            availabilityGrid.add(available, column, 0);
         }
-        Runnable updateAvailableDays = () -> {
+        Runnable updateAvailableShifts = () -> {
             LocalDate selectedDate = weekDate.getValue();
             if (selectedDate == null) {
-                availableDays.forEach(day -> {
-                    day.setSelected(false);
-                    day.setDisable(true);
+                availableShifts.forEach(shift -> {
+                    shift.setSelected(false);
+                    shift.setDisable(true);
                 });
                 return;
             }
-            LocalDate weekStart = selectedDate.with(
-                    TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
-            for (int day = 0; day < availableDays.size(); day++) {
-                CheckBox available = availableDays.get(day);
-                boolean allowed = VietnamDate.isSchedulingDateAllowed(weekStart.plusDays(day));
-                available.setDisable(!allowed);
-                if (!allowed) {
-                    available.setSelected(false);
-                }
-            }
+            availableShifts.forEach(shift -> shift.setDisable(false));
         };
         weekDate.valueProperty().addListener((observable, oldValue, newValue) -> {
             updateWeekRange.run();
-            updateAvailableDays.run();
+            updateAvailableShifts.run();
         });
         updateWeekRange.run();
-        updateAvailableDays.run();
+        updateAvailableShifts.run();
 
         TextField note = new TextField();
         note.setPromptText(Localization.text("Ghi chú chung cho các ngày"));
         Label guidance = new Label(Localization.text(
-                "Chọn ngày khả dụng, nhập giờ bắt đầu và giờ kết thúc. Chỉ lưu thời gian nhân viên có thể làm, không tạo ca phân công cửa hàng."));
+                "Chọn một ngày bất kỳ trong tuần để đại diện cho tuần đó, sau đó chọn một hoặc nhiều trong 3 ca làm."));
         guidance.setWrapText(true);
         guidance.getStyleClass().add("helper-text");
         GridPane fields = new GridPane();
@@ -977,7 +1082,7 @@ public class PageRenderer {
         fields.setPadding(new Insets(12, 0, 8, 0));
         fields.add(new Label(Localization.text("Nhân viên")), 0, 0);
         fields.add(employee, 1, 0);
-        fields.add(new Label(Localization.text("Tuần bắt đầu")), 0, 1);
+        fields.add(new Label(Localization.text("Ngày đại diện của tuần")), 0, 1);
         fields.add(weekDate, 1, 1);
         fields.add(weekRange, 1, 2);
         fields.add(availabilityGrid, 0, 3, 2, 1);
@@ -1008,22 +1113,15 @@ public class PageRenderer {
         LocalDate weekStart = selectedDate.with(
                 TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
         List<AvailabilitySlot> slots = new ArrayList<>();
-        for (int day = 0; day < availableDays.size(); day++) {
-            if (!availableDays.get(day).isSelected()) {
+        for (int shift = 0; shift < availableShifts.size(); shift++) {
+            if (!availableShifts.get(shift).isSelected()) {
                 continue;
             }
-            try {
-                slots.add(new AvailabilitySlot(
-                        weekStart.plusDays(day),
-                        LocalTime.parse(startTimes.get(day).getText().trim(), TIME_INPUT_FORMAT),
-                        LocalTime.parse(endTimes.get(day).getText().trim(), TIME_INPUT_FORMAT),
-                        note.getText().trim()));
-            } catch (DateTimeParseException | IllegalArgumentException exception) {
-                showInformation(
-                        Localization.text("Không thể đăng ký khả dụng"),
-                        Localization.text("Giờ phải theo định dạng H:mm; giờ bắt đầu phải sớm hơn giờ kết thúc."));
-                return;
-            }
+            slots.add(new AvailabilitySlot(
+                    selectedDate,
+                    shiftStarts[shift],
+                    shiftEnds[shift],
+                    note.getText().trim()));
         }
         int[] createdCount = new int[1];
         runMutation(
@@ -1038,8 +1136,6 @@ public class PageRenderer {
                 });
     }
 
-=======
->>>>>>> c910dd9e5d0954962f081bf169ddcba5f6adf653
     private void configureSalesReport(VBox page, ModuleDefinition module) {
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
         SalesService sales = featureServices.salesService();
@@ -3581,7 +3677,7 @@ public class PageRenderer {
             FeatureModuleService featureService,
             ModuleRow existingRow) {
         if ("UC-01".equals(module.id())) {
-            return createEmployeeAccountDialog(module);
+            return createEmployeeAccountDialog(module, existingRow);
         }
         if ("UC-13".equals(module.id())) {
             return createLocationDialog(existingRow);
@@ -3607,10 +3703,10 @@ public class PageRenderer {
         fields.setVgap(12);
         fields.setPadding(new Insets(12, 0, 8, 0));
         List<Node> inputs = new ArrayList<>();
+        List<java.util.function.Supplier<String>> valueReaders = new ArrayList<>();
         List<String> fieldLabels = module.formFields();
         for (int index = 0; index < fieldLabels.size(); index++) {
             Node input;
-<<<<<<< HEAD
             if (existingRow == null
                     && (("UC-02".equals(module.id()) && index == 1)
                     || ("UC-03".equals(module.id()) && index == 0))) {
@@ -3620,40 +3716,37 @@ public class PageRenderer {
                         ? "" : dateInput.getValue().toString());
             } else if ("UC-03".equals(module.id()) && index == 3) {
                 ComboBox<String> statusInput = new ComboBox<>();
-                statusInput.getItems().setAll("PLANNED", "COMPLETED", "CANCELLED");
+                statusInput.getItems().setAll("PLANNED", "CONFIRMED", "COMPLETED", "CANCELLED");
                 statusInput.setValue(existingRow == null ? "PLANNED" : existingRow.values().get(index));
                 statusInput.getStyleClass().add("text-input");
                 statusInput.setMaxWidth(Double.MAX_VALUE);
                 input = statusInput;
                 valueReaders.add(statusInput::getValue);
             } else if ("UC-09".equals(module.id()) && index == 5) {
-=======
-            if ("UC-09".equals(module.id()) && index == 5) {
->>>>>>> c910dd9e5d0954962f081bf169ddcba5f6adf653
                 ComboBox<String> status = new ComboBox<>(FXCollections.observableArrayList(
                         Localization.text("Đang hoạt động"), Localization.text("Ngừng hoạt động")));
                 status.setMaxWidth(Double.MAX_VALUE);
                 status.getSelectionModel().select(existingRow != null
                         && "INACTIVE".equalsIgnoreCase(existingRow.values().get(index)) ? 1 : 0);
                 input = status;
+                valueReaders.add(() -> status.getSelectionModel().getSelectedIndex() == 0
+                        ? "ACTIVE" : "INACTIVE");
             } else {
                 TextField textField = new TextField();
                 textField.setPromptText(fieldLabels.get(index));
                 textField.getStyleClass().add("text-input");
                 if (existingRow != null) {
-<<<<<<< HEAD
                     String value = Localization.text(existingRow.values().get(index));
                     if ("UC-04".equals(module.id()) && index >= 2) {
                         value = formatAttendanceInput(value);
                     }
                     textField.setText(value);
-=======
-                    textField.setText(Localization.text(existingRow.values().get(index)));
->>>>>>> c910dd9e5d0954962f081bf169ddcba5f6adf653
                 }
                 input = textField;
+                valueReaders.add(() -> textField.getText().trim());
             }
             if (("UC-03".equals(module.id()) && index == 3)
+                    || ("UC-02".equals(module.id()) && index == 0)
                     || ("UC-04".equals(module.id()) && existingRow != null && index < 2)) {
                 input.setDisable(true);
             }
@@ -3674,15 +3767,12 @@ public class PageRenderer {
         dialog.setResultConverter(button -> button == ButtonType.OK ? ButtonType.OK : null);
         return dialog.showAndWait()
                 .filter(ButtonType.OK::equals)
-                .map(ignored -> inputs.stream()
-                        .map(input -> input instanceof ComboBox<?> comboBox
-                                ? (comboBox.getSelectionModel().getSelectedIndex() == 0 ? "ACTIVE" : "INACTIVE")
-                                : ((TextField) input).getText().trim())
+                .map(ignored -> IntStream.range(0, valueReaders.size())
+                        .mapToObj(index -> valueReaders.get(index).get())
                         .toList())
                 .map(values -> preserveUnchangedValues(existingRow, values));
     }
 
-<<<<<<< HEAD
     private DatePicker schedulingDatePicker(LocalDate initialDate) {
         DatePicker datePicker = new DatePicker(initialDate);
         datePicker.setConverter(new StringConverter<>() {
@@ -3713,7 +3803,7 @@ public class PageRenderer {
             RenderedTable renderedTable) {
         try {
             String employeeName = ((AttendanceService) featureService).findCurrentEmployeeName();
-            editRow(module, featureService, null, employeeName)
+            editRow(module, featureService, null)
                     .ifPresent(values -> runMutation(
                             () -> featureService.create(module, values),
                             () -> refreshRows(renderedTable, featureService, module)));
@@ -3728,8 +3818,6 @@ public class PageRenderer {
         }
     }
 
-=======
->>>>>>> c910dd9e5d0954962f081bf169ddcba5f6adf653
     private java.util.Optional<List<String>> createProductDialog(
             ModuleDefinition module,
             ModuleRow existingRow) {
@@ -4403,7 +4491,8 @@ public class PageRenderer {
         return picker.getValue();
     }
 
-    private java.util.Optional<List<String>> createEmployeeAccountDialog(ModuleDefinition module) {
+    private java.util.Optional<List<String>> createEmployeeAccountDialog(
+            ModuleDefinition module, ModuleRow existingRow) {
         Dialog<ButtonType> dialog = new Dialog<>();
         dialog.setTitle(Localization.text(module.actionLabel()));
         dialog.setHeaderText(module.title());
@@ -4420,6 +4509,9 @@ public class PageRenderer {
             TextField input = new TextField();
             input.setPromptText(module.formFields().get(index));
             input.getStyleClass().add("text-input");
+            if (existingRow != null) {
+                input.setText(existingRow.values().get(index));
+            }
             Label label = new Label(module.formFields().get(index));
             label.getStyleClass().add("field-label");
             fields.add(label, 0, index);
@@ -4428,9 +4520,11 @@ public class PageRenderer {
             inputs.add(input);
         }
 
-        String passwordLabelText = module.formFields().getLast();
+        String passwordLabelText = Localization.text("Mật khẩu");
         PasswordField password = new PasswordField();
-        password.setPromptText(passwordLabelText);
+        password.setPromptText(existingRow == null
+                ? passwordLabelText
+                : Localization.text("Để trống nếu không đổi mật khẩu"));
         password.getStyleClass().add("text-input");
         TextField visiblePassword = new TextField();
         visiblePassword.setPromptText(passwordLabelText);
@@ -4463,16 +4557,40 @@ public class PageRenderer {
         note.getStyleClass().add("helper-text");
         dialog.getDialogPane().setContent(new VBox(12, fields, note));
         dialog.getDialogPane().setPrefWidth(680);
+        Button okButton = (Button) dialog.getDialogPane().lookupButton(ButtonType.OK);
+        okButton.addEventFilter(javafx.event.ActionEvent.ACTION, event -> {
+            List<String> values = List.of(
+                    inputs.get(0).getText().trim(),
+                    inputs.get(1).getText().trim(),
+                    inputs.get(2).getText().trim(),
+                    inputs.get(3).getText().trim(),
+                    inputs.get(4).getText().trim(),
+                    "STAFF",
+                    password.getText());
+            try {
+                vn.ninhkieupharma.pharmacy.common.dao.RelationalFeatureModuleDAO
+                        .validateEmployeeAccountFields(values);
+                if (existingRow == null && password.getText().isBlank()) {
+                    throw new IllegalArgumentException("Mật khẩu không được để trống.");
+                }
+            } catch (IllegalArgumentException error) {
+                event.consume();
+                showInformation(Localization.text("Dữ liệu không hợp lệ"), Localization.text(error.getMessage()));
+            }
+        });
         dialog.setResultConverter(button -> button == ButtonType.OK ? ButtonType.OK : null);
-        return dialog.showAndWait()
-                .filter(ButtonType.OK::equals)
-                .map(ignored -> List.of(
-                        inputs.get(0).getText().trim(),
-                        inputs.get(1).getText().trim(),
-                        inputs.get(2).getText().trim(),
-                        inputs.get(3).getText().trim(),
-                        inputs.get(4).getText().trim(),
-                        password.getText()));
+        java.util.Optional<ButtonType> result = dialog.showAndWait();
+        if (result.filter(ButtonType.OK::equals).isEmpty()) {
+            return java.util.Optional.empty();
+        }
+        return java.util.Optional.of(List.of(
+                inputs.get(0).getText().trim(),
+                inputs.get(1).getText().trim(),
+                inputs.get(2).getText().trim(),
+                inputs.get(3).getText().trim(),
+                inputs.get(4).getText().trim(),
+                "STAFF",
+                password.getText()));
     }
 
     private List<String> preserveUnchangedValues(ModuleRow original, List<String> editedValues) {
@@ -4488,7 +4606,6 @@ public class PageRenderer {
         return List.copyOf(values);
     }
 
-<<<<<<< HEAD
     static String formatDisplayDate(String value) {
         if (value == null || value.isBlank()) {
             return value;
@@ -4524,8 +4641,6 @@ public class PageRenderer {
         }
     }
 
-=======
->>>>>>> c910dd9e5d0954962f081bf169ddcba5f6adf653
     private boolean confirmDelete(ModuleDefinition module) {
         Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
         boolean promotion = "UC-18".equals(module.id());

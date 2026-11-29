@@ -11,6 +11,7 @@ import vn.ninhkieupharma.pharmacy.domain.sales.SalePendingOrder;
 import vn.ninhkieupharma.pharmacy.domain.sales.SaleQuote;
 import vn.ninhkieupharma.pharmacy.domain.sales.SaleReceipt;
 import vn.ninhkieupharma.pharmacy.domain.sales.SalesReport;
+import vn.ninhkieupharma.pharmacy.domain.hr.AvailabilitySlot;
 
 import java.time.LocalDate;
 import java.util.ArrayList;
@@ -20,6 +21,31 @@ import java.util.UUID;
 
 public interface FeatureModuleDAO {
     List<ModuleRow> findAll(String moduleId);
+
+    default List<String> findActiveEmployeeNames() {
+        throw new UnsupportedOperationException("Active employee lookup is not available.");
+    }
+
+    default int createWeeklyAvailability(
+            String employeeName, LocalDate weekStart, List<AvailabilitySlot> slots) {
+        throw new UnsupportedOperationException("Weekly availability creation is not available.");
+    }
+
+    default String findCurrentEmployeeName() {
+        throw new UnsupportedOperationException("Current employee lookup is not available.");
+    }
+
+    default void confirmScheduleWeek(UUID assignmentId) {
+        throw new UnsupportedOperationException("Schedule confirmation is not available.");
+    }
+
+    default ModuleRow clockIn() {
+        throw new UnsupportedOperationException("Clock-in is not available.");
+    }
+
+    default ModuleRow clockOut() {
+        throw new UnsupportedOperationException("Clock-out is not available.");
+    }
 
     default void deactivatePromotion(UUID promotionId, Optional<LocalDate> endOn) {
         ModuleRow existing = findAll("UC-18").stream()

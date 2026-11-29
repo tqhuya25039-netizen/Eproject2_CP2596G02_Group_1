@@ -258,7 +258,6 @@ class FeatureServicesTest {
     }
 
     @Test
-<<<<<<< HEAD
     void workHourReportAcceptsVietnameseAttendanceTimestamps() {
         FeatureServices services = new FeatureServices();
         ModuleDefinition attendanceModule = module("UC-04");
@@ -288,9 +287,6 @@ class FeatureServicesTest {
         assertEquals("2026-11-25 17:00", attendance.values().get(3));
     }
 
-    @Test
-=======
->>>>>>> c910dd9e5d0954962f081bf169ddcba5f6adf653
     void revenueReportIsProjectedFromSessionInvoices() {
         InMemoryModuleRepository repository = new InMemoryModuleRepository();
         FeatureServices services = new FeatureServices(repository);
