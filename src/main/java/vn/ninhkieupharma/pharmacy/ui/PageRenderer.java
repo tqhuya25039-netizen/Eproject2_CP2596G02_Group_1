@@ -78,6 +78,10 @@ import vn.ninhkieupharma.pharmacy.common.dao.FeatureModuleDAO.SupplierCoveragePe
 import vn.ninhkieupharma.pharmacy.common.dao.InventoryWorkflowDAO;
 import vn.ninhkieupharma.pharmacy.common.dao.RelationalFeatureModuleDAO;
 import vn.ninhkieupharma.pharmacy.domain.inventory.InventoryWorkflowService;
+import vn.ninhkieupharma.pharmacy.domain.hr.StoreScheduleService;
+import vn.ninhkieupharma.pharmacy.domain.hr.AvailabilityService;
+import vn.ninhkieupharma.pharmacy.domain.hr.AttendanceService;
+import vn.ninhkieupharma.pharmacy.domain.hr.AvailabilitySlot;
 import vn.ninhkieupharma.pharmacy.domain.sales.PromotionsLoyaltyService;
 import vn.ninhkieupharma.pharmacy.domain.sales.CustomerBirthDate;
 import vn.ninhkieupharma.pharmacy.domain.sales.CustomerLoyaltyService;
@@ -702,15 +706,115 @@ public class PageRenderer {
             });
             actions.getChildren().addAll(
                     stocktakeButton, confirmButton, editButton, cancelStocktakeButton, detailsButton);
+        } else if ("UC-02".equals(module.id()) && userRole == UserRole.STAFF) {
+            {
+                Button registerButton = new Button(Localization.text("Đăng ký lịch tuần"));
+                registerButton.getStyleClass().add("button-primary");
+                registerButton.setOnAction(event -> createWeeklyAvailabilityDialog(
+                        module, (AvailabilityService) featureService, featureService, renderedTable));
+                Button editButton = new Button(Localization.text("Chỉnh sửa"));
+                editButton.getStyleClass().add("button-secondary");
+                editButton.disableProperty().bind(
+                        renderedTable.table().getSelectionModel().selectedItemProperty().isNull());
+                editButton.setOnAction(event -> {
+                    ModuleRow selected = renderedTable.table().getSelectionModel().getSelectedItem();
+                    if (selected != null) {
+                        editRow(module, featureService, selected)
+                                .ifPresent(values -> runMutation(
+                                        () -> featureService.update(module, selected.id(), values),
+                                        () -> refreshRows(renderedTable, featureService, module)));
+                    }
+                });
+                actions.getChildren().addAll(registerButton, editButton);
+
+                Button deleteButton = new Button(Localization.text("Xóa"));
+                deleteButton.getStyleClass().add("button-secondary");
+                deleteButton.disableProperty().bind(
+                        renderedTable.table().getSelectionModel().selectedItemProperty().isNull());
+                deleteButton.setOnAction(event -> {
+                    ModuleRow selected = renderedTable.table().getSelectionModel().getSelectedItem();
+                    if (selected != null && confirmDelete(module)) {
+                        runMutation(() -> featureService.delete(module, selected.id()),
+                                () -> refreshRows(renderedTable, featureService, module));
+                    }
+                });
+                actions.getChildren().add(deleteButton);
+            }
+        } else if ("UC-03".equals(module.id())) {
+            if (userRole == UserRole.ADMIN) {
+                Button addButton = new Button(module.actionLabel());
+                addButton.getStyleClass().add("button-primary");
+                addButton.setOnAction(event -> editRow(module, featureService, null)
+                        .ifPresent(values -> runMutation(() -> featureService.create(module, values),
+                                () -> refreshRows(renderedTable, featureService, module))));
+                Button confirmButton = new Button(Localization.text("Xác nhận lịch"));
+                confirmButton.getStyleClass().add("button-primary");
+                Button editButton = new Button(Localization.text("Chỉnh sửa"));
+                editButton.getStyleClass().add("button-secondary");
+                Button deleteButton = new Button(Localization.text("Xóa"));
+                deleteButton.getStyleClass().add("button-secondary");
+                javafx.beans.value.ObservableValue<ModuleRow> selectedSchedule =
+                        renderedTable.table().getSelectionModel().selectedItemProperty();
+                Runnable updateScheduleActions = () -> {
+                    ModuleRow selected = renderedTable.table().getSelectionModel().getSelectedItem();
+                    boolean waiting = selected != null
+                            && ("PLANNED".equalsIgnoreCase(selected.values().get(3))
+                            || "CHỜ".equalsIgnoreCase(selected.values().get(3)));
+                    confirmButton.setDisable(!waiting);
+                    editButton.setDisable(!waiting);
+                    deleteButton.setDisable(!waiting);
+                };
+                selectedSchedule.addListener((observable, oldValue, newValue) -> updateScheduleActions.run());
+                updateScheduleActions.run();
+                confirmButton.setOnAction(event -> {
+                    ModuleRow selected = renderedTable.table().getSelectionModel().getSelectedItem();
+                    if (selected != null) {
+                        runMutation(
+                                () -> ((StoreScheduleService) featureService)
+                                        .confirmScheduleWeek(selected.id()),
+                                () -> refreshRows(renderedTable, featureService, module));
+                    }
+                });
+                editButton.setOnAction(event -> {
+                    ModuleRow selected = renderedTable.table().getSelectionModel().getSelectedItem();
+                    if (selected != null) {
+                        editRow(module, featureService, selected)
+                                .ifPresent(values -> runMutation(
+                                        () -> featureService.update(module, selected.id(), values),
+                                        () -> refreshRows(renderedTable, featureService, module)));
+                    }
+                });
+                deleteButton.setOnAction(event -> {
+                    ModuleRow selected = renderedTable.table().getSelectionModel().getSelectedItem();
+                    if (selected != null && confirmDelete(module)) {
+                        runMutation(() -> featureService.delete(module, selected.id()),
+                                () -> refreshRows(renderedTable, featureService, module));
+                    }
+                });
+                actions.getChildren().addAll(addButton, confirmButton, editButton, deleteButton);
+            }
+        } else if ("UC-04".equals(module.id()) && userRole == UserRole.STAFF) {
+            Button clockInButton = new Button(Localization.text("Chấm công vào"));
+            clockInButton.getStyleClass().add("button-primary");
+            clockInButton.setOnAction(event -> runMutation(
+                    () -> ((AttendanceService) featureService).clockIn(),
+                    () -> refreshRows(renderedTable, featureService, module)));
+            Button clockOutButton = new Button(Localization.text("Chấm công ra"));
+            clockOutButton.getStyleClass().add("button-secondary");
+            clockOutButton.setOnAction(event -> runMutation(
+                    () -> ((AttendanceService) featureService).clockOut(),
+                    () -> refreshRows(renderedTable, featureService, module)));
+            Button recordButton = new Button(module.actionLabel());
+            recordButton.getStyleClass().add("button-secondary");
+            recordButton.setOnAction(event -> createStaffAttendanceDialog(
+                    module, featureService, renderedTable));
+            actions.getChildren().addAll(clockInButton, clockOutButton, recordButton);
         } else if (canWriteModule(module.id(), userRole)) {
             Button addButton = new Button(module.actionLabel());
             addButton.getStyleClass().add("button-primary");
             if ("UC-16".equals(module.id())) {
                 addButton.setOnAction(event -> editCustomerRow(
                         module, featureService, renderedTable, null));
-            } else if ("UC-04".equals(module.id()) && userRole == UserRole.STAFF) {
-                addButton.setOnAction(event -> createStaffAttendanceDialog(
-                        module, featureService, renderedTable));
             } else {
                 addButton.setOnAction(event -> editRow(module, featureService, null)
                         .ifPresent(values -> runMutation(() -> featureService.create(module, values),
@@ -726,7 +830,7 @@ public class PageRenderer {
                         module, (AvailabilityService) featureService, featureService, renderedTable));
                 actions.getChildren().add(weeklyAvailabilityButton);
             }
-            if (!"UC-01".equals(module.id())) {
+            {
                 Button editButton = new Button(Localization.text("Chỉnh sửa"));
                 editButton.getStyleClass().add("button-secondary");
                 if (!"UC-13".equals(module.id())) {
@@ -876,7 +980,11 @@ public class PageRenderer {
 
         if (module.report()) {
             page.getChildren().addAll(title, description);
-            if (!"UC-11".equals(module.id()) && !"UC-15".equals(module.id())) {
+            if (!"UC-10".equals(module.id())
+                    && !"UC-11".equals(module.id())
+                    && !"UC-15".equals(module.id())
+                    && !"UC-05".equals(module.id())
+                    && !"UC-06".equals(module.id())) {
                 page.getChildren().add(createReportSummary(module, featureService));
             }
             page.getChildren().addAll(
@@ -932,6 +1040,17 @@ public class PageRenderer {
         employee.getItems().setAll(availabilityService.findActiveEmployeeNames());
         employee.setPromptText(Localization.text("Chọn nhân viên"));
         employee.setMaxWidth(Double.MAX_VALUE);
+        if (userRole == UserRole.STAFF) {
+            try {
+                employee.setValue(availabilityService.findCurrentEmployeeName());
+                employee.setDisable(true);
+            } catch (IllegalArgumentException | IllegalStateException | SecurityException
+                     | DataAccessException exception) {
+                showInformation(Localization.text("Không thể xác định nhân viên"),
+                        Localization.text(exception.getMessage()));
+                return;
+            }
+        }
 
         LocalDate today = VietnamDate.today();
         DatePicker weekDate = schedulingDatePicker(today);
@@ -3649,7 +3768,7 @@ public class PageRenderer {
             ModuleRow existingRow,
             String currentEmployeeName) {
         if ("UC-01".equals(module.id())) {
-            return createEmployeeAccountDialog(module);
+            return createEmployeeAccountDialog(module, existingRow);
         }
         if ("UC-13".equals(module.id())) {
             return createLocationDialog(existingRow);
@@ -3685,7 +3804,7 @@ public class PageRenderer {
                 input = dateInput;
             } else if ("UC-03".equals(module.id()) && index == 3) {
                 ComboBox<String> statusInput = new ComboBox<>();
-                statusInput.getItems().setAll("PLANNED", "COMPLETED", "CANCELLED");
+                statusInput.getItems().setAll("PLANNED", "CONFIRMED", "COMPLETED", "CANCELLED");
                 statusInput.setValue(existingRow == null ? "PLANNED" : existingRow.values().get(index));
                 statusInput.getStyleClass().add("text-input");
                 statusInput.setMaxWidth(Double.MAX_VALUE);
@@ -3721,6 +3840,7 @@ public class PageRenderer {
                 input = textField;
             }
             if (("UC-03".equals(module.id()) && index == 3)
+                    || ("UC-02".equals(module.id()) && index == 0)
                     || ("UC-04".equals(module.id())
                     && (existingRow != null && index < 2
                     || currentEmployeeName != null && index == 0))) {
@@ -3873,7 +3993,7 @@ public class PageRenderer {
             RenderedTable renderedTable) {
         try {
             String employeeName = ((AttendanceService) featureService).findCurrentEmployeeName();
-            editRow(module, featureService, null, employeeName)
+            editRow(module, featureService, null)
                     .ifPresent(values -> runMutation(
                             () -> featureService.create(module, values),
                             () -> refreshRows(renderedTable, featureService, module)));
@@ -4646,9 +4766,11 @@ public class PageRenderer {
         return picker.getValue();
     }
 
-    private java.util.Optional<List<String>> createEmployeeAccountDialog(ModuleDefinition module) {
+    private java.util.Optional<List<String>> createEmployeeAccountDialog(
+            ModuleDefinition module, ModuleRow existingRow) {
         Dialog<ButtonType> dialog = new Dialog<>();
-        dialog.setTitle(Localization.text(module.actionLabel()));
+        dialog.setTitle(existingRow == null ? Localization.text(module.actionLabel())
+                : Localization.text("Chỉnh sửa") + " · " + module.title());
         dialog.setHeaderText(module.title());
         dialog.initModality(Modality.APPLICATION_MODAL);
         dialog.getDialogPane().getButtonTypes().addAll(ButtonType.CANCEL, ButtonType.OK);
@@ -4663,6 +4785,9 @@ public class PageRenderer {
             TextField input = new TextField();
             input.setPromptText(module.formFields().get(index));
             input.getStyleClass().add("text-input");
+            if (existingRow != null) {
+                input.setText(existingRow.values().get(index));
+            }
             Label label = new Label(module.formFields().get(index));
             label.getStyleClass().add("field-label");
             fields.add(label, 0, index);
@@ -4671,9 +4796,11 @@ public class PageRenderer {
             inputs.add(input);
         }
 
-        String passwordLabelText = module.formFields().getLast();
+        String passwordLabelText = Localization.text("Mật khẩu");
         PasswordField password = new PasswordField();
-        password.setPromptText(passwordLabelText);
+        password.setPromptText(existingRow == null
+                ? passwordLabelText
+                : Localization.text("Để trống nếu không đổi mật khẩu"));
         password.getStyleClass().add("text-input");
         TextField visiblePassword = new TextField();
         visiblePassword.setPromptText(passwordLabelText);
@@ -4706,16 +4833,37 @@ public class PageRenderer {
         note.getStyleClass().add("helper-text");
         dialog.getDialogPane().setContent(new VBox(12, fields, note));
         dialog.getDialogPane().setPrefWidth(680);
+        java.util.function.Supplier<List<String>> accountValues = () -> List.of(
+                inputs.get(0).getText().trim(),
+                inputs.get(1).getText().trim(),
+                inputs.get(2).getText().trim(),
+                inputs.get(3).getText().trim(),
+                inputs.get(4).getText().trim(),
+                existingRow == null ? "STAFF" : existingRow.values().get(5),
+                password.getText());
+        Button okButton = (Button) dialog.getDialogPane().lookupButton(ButtonType.OK);
+        okButton.addEventFilter(ActionEvent.ACTION, event -> {
+            try {
+                vn.ninhkieupharma.pharmacy.common.dao.RelationalFeatureModuleDAO
+                        .validateEmployeeAccountFields(accountValues.get());
+                if (existingRow == null && password.getText().isBlank()) {
+                    throw new IllegalArgumentException("Mật khẩu không được để trống.");
+                }
+            } catch (IllegalArgumentException error) {
+                event.consume();
+                showInformation(Localization.text("Dữ liệu không hợp lệ"), Localization.text(error.getMessage()));
+            }
+        });
         dialog.setResultConverter(button -> button == ButtonType.OK ? ButtonType.OK : null);
-        return dialog.showAndWait()
-                .filter(ButtonType.OK::equals)
-                .map(ignored -> List.of(
-                        inputs.get(0).getText().trim(),
-                        inputs.get(1).getText().trim(),
-                        inputs.get(2).getText().trim(),
-                        inputs.get(3).getText().trim(),
-                        inputs.get(4).getText().trim(),
-                        password.getText()));
+        return dialog.showAndWait().filter(ButtonType.OK::equals).map(ignored -> {
+            List<String> values = accountValues.get();
+            if (existingRow != null) {
+                return values;
+            }
+            List<String> creationValues = new ArrayList<>(values);
+            creationValues.remove(5);
+            return creationValues;
+        });
     }
 
     private List<String> preserveUnchangedValues(ModuleRow original, List<String> editedValues) {

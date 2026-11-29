@@ -37,6 +37,14 @@ public final class AttendanceService extends AbstractFeatureModuleService {
         return repository.findCurrentEmployeeName();
     }
 
+    public ModuleRow clockIn() {
+        return repository.clockIn();
+    }
+
+    public ModuleRow clockOut() {
+        return repository.clockOut();
+    }
+
     @Override
     public List<ModuleRow> findAll(ModuleDefinition module) {
         if (!module.id().equals("UC-05") || repository.supportsNativeReports()) {

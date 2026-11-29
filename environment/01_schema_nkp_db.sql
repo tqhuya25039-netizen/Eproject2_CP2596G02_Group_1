@@ -112,7 +112,7 @@ CREATE TABLE schedule_assignments (
     CONSTRAINT fk_assignments_shift
         FOREIGN KEY (shift_id) REFERENCES shifts (shift_id),
     CONSTRAINT chk_assignments_status
-        CHECK (status IN ('PLANNED', 'CANCELLED', 'COMPLETED')),
+        CHECK (status IN ('PLANNED', 'CONFIRMED', 'CANCELLED', 'COMPLETED')),
     CONSTRAINT chk_assignments_attendance CHECK (
         has_attendance = TRUE OR (has_attendance = FALSE AND check_in_at IS NULL
             AND check_out_at IS NULL AND attendance_note IS NULL)),

@@ -117,7 +117,7 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
     }
 
     private void requireAttendanceActor() {
-        if (actorRole != UserRole.ADMIN && actorRole != UserRole.STAFF) {
+        if (actorUserId < 1 || (actorRole != UserRole.ADMIN && actorRole != UserRole.STAFF)) {
             throw new SecurityException(Localization.text(
                     "Cần đăng nhập để sử dụng chức năng chấm công."));
         }
@@ -192,12 +192,50 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
     }
 
     @Override
-    public List<String> findActiveEmployeeNames() {
-        return findAll("UC-01").stream()
-                .filter(row -> row.values().size() > 6
-                        && "Đang hoạt động".equals(row.values().get(6)))
-                .map(row -> row.values().get(1))
-                .toList();
+    public ModuleRow clockIn() {
+        requireAttendanceActor();
+        return transaction(connection -> {
+            LocalDateTime now = LocalDateTime.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
+            try (PreparedStatement statement = connection.prepareStatement("""
+                    SELECT sa.assignment_id, e.full_name, s.shift_name
+                    FROM schedule_assignments sa
+                    JOIN employees e ON e.employee_id = sa.employee_id
+                    JOIN shifts s ON s.shift_id = sa.shift_id
+                    WHERE sa.employee_id = ? AND sa.work_date = ? AND sa.status <> 'CANCELLED'
+                      AND sa.status <> 'COMPLETED' AND sa.has_attendance = FALSE
+                      AND s.start_time <= ? AND s.end_time >= ?
+                    ORDER BY s.start_time LIMIT 1
+                    """)) {
+                statement.setLong(1, actorUserId);
+                statement.setObject(2, now.toLocalDate());
+                statement.setObject(3, now.toLocalTime());
+                statement.setObject(4, now.toLocalTime());
+                try (ResultSet resultSet = statement.executeQuery()) {
+                    if (!resultSet.next()) {
+                        throw new IllegalArgumentException("Không tìm thấy ca làm của bạn trong thời gian hiện tại.");
+                    }
+                    long assignmentId = resultSet.getLong("assignment_id");
+                    String employeeName = resultSet.getString("full_name");
+                    String shiftName = resultSet.getString("shift_name");
+                    LocalDateTime clockTime = now.withSecond(0).withNano(0);
+                    int affected = execute(connection, """
+                            UPDATE schedule_assignments
+                            SET has_attendance = TRUE, check_in_at = ?, attendance_note = 'Đã chấm công'
+                            WHERE assignment_id = ? AND employee_id = ? AND has_attendance = FALSE
+                              AND status NOT IN ('CANCELLED', 'COMPLETED')
+                            """, update -> {
+                        update.setObject(1, clockTime);
+                        update.setLong(2, assignmentId);
+                        update.setLong(3, actorUserId);
+                    });
+                    if (affected == 0) {
+                        throw new IllegalArgumentException("Không tìm thấy ca làm của bạn trong thời gian hiện tại.");
+                    }
+                    String formatted = clockTime.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+                    return row(assignmentId, List.of(employeeName, shiftName, formatted, "", "Đã chấm công"));
+                }
+            }
+        });
     }
 
     @Override
@@ -225,6 +263,53 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
     }
 
     @Override
+    public ModuleRow clockOut() {
+        requireAttendanceActor();
+        return transaction(connection -> {
+            LocalDateTime clockTime = LocalDateTime.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"))
+                    .withSecond(0).withNano(0);
+            try (PreparedStatement statement = connection.prepareStatement("""
+                    SELECT sa.assignment_id, e.full_name, s.shift_name,
+                           COALESCE(DATE_FORMAT(sa.check_in_at, '%Y-%m-%d %H:%i'), '')
+                    FROM schedule_assignments sa
+                    JOIN employees e ON e.employee_id = sa.employee_id
+                    JOIN shifts s ON s.shift_id = sa.shift_id
+                    WHERE sa.employee_id = ? AND sa.work_date = ?
+                      AND sa.status <> 'CANCELLED' AND sa.has_attendance = TRUE
+                      AND sa.check_in_at IS NOT NULL AND sa.check_out_at IS NULL
+                    ORDER BY s.start_time LIMIT 1
+                    """)) {
+                statement.setLong(1, actorUserId);
+                statement.setObject(2, clockTime.toLocalDate());
+                try (ResultSet resultSet = statement.executeQuery()) {
+                    if (!resultSet.next()) {
+                        throw new IllegalArgumentException("Không tìm thấy ca đã chấm công vào để chấm công ra.");
+                    }
+                    long assignmentId = resultSet.getLong("assignment_id");
+                    String employeeName = resultSet.getString("full_name");
+                    String shiftName = resultSet.getString("shift_name");
+                    String checkIn = resultSet.getString(4);
+                    int affected = execute(connection, """
+                            UPDATE schedule_assignments
+                            SET check_out_at = ?, status = 'COMPLETED', attendance_note = 'Đã hoàn thành'
+                            WHERE assignment_id = ? AND employee_id = ? AND has_attendance = TRUE
+                              AND check_out_at IS NULL AND status <> 'CANCELLED'
+                            """, update -> {
+                        update.setObject(1, clockTime);
+                        update.setLong(2, assignmentId);
+                        update.setLong(3, actorUserId);
+                    });
+                    if (affected == 0) {
+                        throw new IllegalArgumentException("Không tìm thấy ca đã chấm công vào để chấm công ra.");
+                    }
+                    String formatted = clockTime.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
+                    return row(assignmentId, List.of(employeeName, shiftName, checkIn, formatted, "Đã hoàn thành"));
+                }
+            }
+        });
+    }
+
+    @Override
     public List<ModuleRow> findAll(String moduleId) {
         requireSalesAdministrationAccess(moduleId);
         if ("UC-04".equals(moduleId)) {
@@ -248,6 +333,9 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                            COALESCE(a.note, '')
                     FROM employee_availabilities a
                     JOIN employees e ON e.employee_id = a.employee_id
+                    """ + (actorRole == UserRole.STAFF
+                            ? " WHERE e.employee_id = " + actorUserId
+                            : "") + """
                     ORDER BY a.available_date, a.start_time
                     """);
             case "UC-03" -> query(moduleId, """
@@ -256,6 +344,9 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                     FROM schedule_assignments a
                     JOIN employees e ON e.employee_id = a.employee_id
                     JOIN shifts s ON s.shift_id = a.shift_id
+                    """ + (actorRole == UserRole.STAFF
+                            ? " WHERE e.employee_id = " + actorUserId
+                            : "") + """
                     ORDER BY a.work_date, s.start_time, e.full_name
                     """);
             case "UC-04" -> query(moduleId, """
@@ -267,6 +358,9 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                     JOIN employees e ON e.employee_id = a.employee_id
                     JOIN shifts s ON s.shift_id = a.shift_id
                     WHERE a.has_attendance = TRUE
+                    """ + (actorRole == UserRole.STAFF
+                            ? " AND e.employee_id = " + actorUserId
+                            : "") + """
                     ORDER BY a.check_in_at DESC, a.assignment_id DESC
                     """);
             case "UC-05" -> query(moduleId, """
@@ -1392,6 +1486,9 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
     @Override
     public void replaceAll(String moduleId, List<List<String>> values) {
         requireSalesAdministrationAccess(moduleId);
+        if ("UC-03".equals(moduleId) && actorUserId > 0) {
+            requireAdministrator();
+        }
         throw new UnsupportedOperationException("Bulk replacement is disabled to protect existing business data.");
     }
 
@@ -1431,7 +1528,6 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
         if (accountValues.get(6).getBytes(StandardCharsets.UTF_8).length > 72) {
             throw new IllegalArgumentException("Mật khẩu không được dài quá 72 byte UTF-8.");
         }
-        String employeeEmail = accountValues.get(3).trim();
         String passwordHash = PasswordHasher.hash(accountValues.get(6));
         long employeeId = transaction(connection -> {
             long roleId = resolveId(connection, "SELECT role_id FROM roles WHERE role_code = ?", "STAFF");
@@ -1466,6 +1562,10 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
         final String fullName = values.get(1).trim();
         final String phone = values.get(2);
         final String email = values.get(3);
+        if (!values.get(6).isBlank()
+                && values.get(6).getBytes(StandardCharsets.UTF_8).length > 72) {
+            throw new IllegalArgumentException("Mật khẩu không được dài quá 72 byte UTF-8.");
+        }
         String passwordHash = values.get(6).isBlank() ? null : PasswordHasher.hash(values.get(6));
         transaction(connection -> {
             long roleId = resolveId(connection, "SELECT role_id FROM roles WHERE role_code = ?", roleCode);
@@ -1494,10 +1594,11 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                 values.get(4).trim(), "ADMIN".equals(roleCode) ? "Quản trị viên" : "Nhân viên", "Đang hoạt động"));
     }
 
-    static void validateEmployeeAccountFields(List<String> values) {
+    public static void validateEmployeeAccountFields(List<String> values) {
         requireSize("UC-01", values, 7);
         String employeeCode = values.get(0).trim();
         String fullName = values.get(1).trim();
+        String phone = values.get(2).trim();
         String email = values.get(3).trim();
         String username = values.get(4).trim();
 
@@ -1512,6 +1613,9 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
         }
         if (!fullName.matches("[\\p{L}\\p{M}]+(?: [\\p{L}\\p{M}]+)*")) {
             throw new IllegalArgumentException("Họ và tên chỉ được chứa chữ cái và khoảng trắng.");
+        }
+        if (!phone.matches("\\d{10}")) {
+            throw new IllegalArgumentException("Số điện thoại phải gồm đúng 10 chữ số.");
         }
         if (email.isEmpty()) {
             throw new IllegalArgumentException("Email không được để trống.");
@@ -1547,9 +1651,18 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
     @Override
     public ModuleRow update(String moduleId, UUID rowId, List<String> values) {
         requireSalesAdministrationAccess(moduleId);
+        if ("UC-03".equals(moduleId) && actorUserId > 0) {
+            requireAdministrator();
+        }
         long id = numericId(rowId);
+        if ("UC-03".equals(moduleId)) {
+            requireAdministrator();
+        }
         return switch (moduleId) {
-            case "UC-01" -> updateEmployeeAccount(id, values);
+            case "UC-01" -> {
+                requireAdministrator();
+                yield updateEmployeeAccount(id, values);
+            }
             case "UC-03" -> updateStoreSchedule(id, values);
             case "UC-04" -> updateAttendance(id, values);
             case "UC-02" -> updateAvailability(id, values);
@@ -1569,7 +1682,36 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
     @Override
     public void delete(String moduleId, UUID rowId) {
         requireSalesAdministrationAccess(moduleId);
+        if ("UC-03".equals(moduleId) && actorUserId > 0) {
+            requireAdministrator();
+        }
         long id = numericId(rowId);
+        if ("UC-02".equals(moduleId) && actorRole == UserRole.STAFF) {
+            int affected = execute("""
+                    DELETE a FROM employee_availabilities a
+                    JOIN employees e ON e.employee_id = a.employee_id
+                    WHERE a.availability_id = ? AND e.employee_id = ?
+                    """, statement -> {
+                statement.setLong(1, id);
+                statement.setLong(2, actorUserId);
+            });
+            if (affected == 0) {
+                throw new IllegalArgumentException("Bạn chỉ được xóa lịch khả dụng của chính mình.");
+            }
+            return;
+        }
+        if ("UC-01".equals(moduleId)) {
+            requireAdministrator();
+            transaction(connection -> {
+                execute(connection, """
+                        UPDATE employees
+                        SET is_active = 0, employment_status = 'INACTIVE'
+                        WHERE employee_id = ? AND employee_code IS NOT NULL
+                        """, statement -> statement.setLong(1, id));
+                return null;
+            });
+            return;
+        }
         if ("UC-07".equals(moduleId)) {
             deleteCategory(id);
             return;
@@ -1689,7 +1831,7 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
         }
         String sql = switch (moduleId) {
             case "UC-02" -> "DELETE FROM employee_availabilities WHERE availability_id = ?";
-            case "UC-03" -> "DELETE FROM schedule_assignments WHERE assignment_id = ? AND has_attendance = FALSE";
+            case "UC-03" -> "DELETE FROM schedule_assignments WHERE assignment_id = ? AND has_attendance = FALSE AND status = 'PLANNED'";
             case "UC-04" -> """
                     UPDATE schedule_assignments
                     SET has_attendance = FALSE, check_in_at = NULL, check_out_at = NULL, attendance_note = NULL
@@ -2076,9 +2218,33 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
     }
 
     @Override
+    public List<String> findActiveEmployeeNames() {
+        requireSalesAdministrationAccess("UC-02");
+        if (actorRole == UserRole.STAFF) {
+            return List.of(findCurrentEmployeeName());
+        }
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement statement = connection.prepareStatement("""
+                     SELECT full_name FROM employees
+                     WHERE employee_code IS NOT NULL AND employment_status = 'ACTIVE'
+                     ORDER BY full_name
+                     """);
+             ResultSet resultSet = statement.executeQuery()) {
+            List<String> names = new ArrayList<>();
+            while (resultSet.next()) names.add(resultSet.getString(1));
+            return List.copyOf(names);
+        } catch (SQLException exception) {
+            throw new DataAccessException("Could not load active employees.", exception);
+        }
+    }
+
+    @Override
     public int createWeeklyAvailability(
             String employeeName, LocalDate weekStart, List<AvailabilitySlot> slots) {
-        if (employeeName == null || employeeName.isBlank()) {
+        String resolvedEmployeeName = actorRole == UserRole.STAFF
+                ? findCurrentEmployeeName()
+                : employeeName;
+        if (resolvedEmployeeName == null || resolvedEmployeeName.isBlank()) {
             throw new IllegalArgumentException("Vui lòng chọn nhân viên.");
         }
         if (weekStart == null || weekStart.getDayOfWeek().getValue() != 1) {
@@ -2094,19 +2260,19 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
             VietnamDate.requireSchedulingDate(slot.date(), "Ngày khả dụng");
         }
         return transaction(connection -> {
-            long employeeId = resolveId(
-                    connection,
-                    "SELECT employee_id FROM employees "
-                            + "WHERE full_name = ? AND employment_status = 'ACTIVE' ORDER BY employee_id",
-                    employeeName.trim());
+            long employeeId = actorRole == UserRole.STAFF
+                    ? actorUserId
+                    : resolveId(connection,
+                            "SELECT employee_id FROM employees "
+                                    + "WHERE full_name = ? AND employment_status = 'ACTIVE' ORDER BY employee_id",
+                            resolvedEmployeeName.trim());
             for (AvailabilitySlot slot : slots) {
                 if (slot.date().isBefore(weekStart) || slot.date().isAfter(weekStart.plusDays(6))) {
                     throw new IllegalArgumentException(
                             "Ngày khả dụng phải nằm trong tuần đã chọn.");
                 }
                 checkAvailabilityOverlap(
-                        connection, employeeId, slot.date(),
-                        slot.startTime(), slot.endTime(), -1L);
+                        connection, employeeId, slot.date(), slot.startTime(), slot.endTime(), -1L);
                 insert(connection, """
                         INSERT INTO employee_availabilities
                             (employee_id, available_date, start_time, end_time, note)
@@ -2129,6 +2295,9 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
         VietnamDate.requireSchedulingDate(date, "Ngày khả dụng");
         long employeeId = resolveId("SELECT employee_id FROM employees WHERE full_name = ? ORDER BY employee_id",
                 values.get(0).trim());
+        if (actorRole == UserRole.STAFF && employeeId != actorUserId) {
+            throw new SecurityException("Nhân viên chỉ được chỉnh sửa lịch khả dụng của chính mình.");
+        }
         java.time.LocalTime start = parseIsoTime(values.get(2), "Giờ bắt đầu");
         java.time.LocalTime end = parseIsoTime(values.get(3), "Giờ kết thúc");
         if (!start.isBefore(end)) {
@@ -2188,6 +2357,9 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
 
     // --- UC-03: Quản lý lịch làm cửa hàng (Xếp lịch khả dụng + Xử lý trùng lịch & thiếu ca) ---
     private ModuleRow createStoreSchedule(List<String> values) {
+        if (actorUserId > 0) {
+            requireAdministrator();
+        }
         requireSize("UC-03", values, 5);
         if (!"PLANNED".equals(values.get(3))) {
             throw new IllegalArgumentException(Localization.text(
@@ -2198,6 +2370,10 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
         LocalDate weekStart = workDate.minusDays(workDate.getDayOfWeek().getValue() - 1L);
         String shiftName = values.get(1).trim();
         String employeeName = values.get(2).trim();
+        String status = values.get(3).trim().toUpperCase(java.util.Locale.ROOT);
+        if (!List.of("PLANNED", "CONFIRMED", "COMPLETED", "CANCELLED").contains(status)) {
+            throw new IllegalArgumentException("Trạng thái lịch làm không hợp lệ.");
+        }
         String note = values.get(4).trim();
 
         long employeeId = resolveId("SELECT employee_id FROM employees WHERE full_name = ? ORDER BY employee_id", employeeName);
@@ -2221,7 +2397,25 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
     }
 
     private ModuleRow updateStoreSchedule(long assignmentId, List<String> values) {
+        if (actorUserId > 0) {
+            requireAdministrator();
+        }
         requireSize("UC-03", values, 5);
+        try (Connection connection = DatabaseConnection.getConnection();
+             PreparedStatement statement = connection.prepareStatement(
+                     "SELECT status, has_attendance FROM schedule_assignments WHERE assignment_id = ?")) {
+            statement.setLong(1, assignmentId);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                if (!resultSet.next()) {
+                    throw new IllegalArgumentException("Không tìm thấy ca làm cần chỉnh sửa.");
+                }
+                if (!"PLANNED".equals(resultSet.getString("status")) || resultSet.getBoolean("has_attendance")) {
+                    throw new IllegalArgumentException("Chỉ được chỉnh sửa ca ở trạng thái chờ.");
+                }
+            }
+        } catch (SQLException exception) {
+            throw new DataAccessException("Không thể kiểm tra trạng thái ca làm.", exception);
+        }
         LocalDate workDate = parseIsoDate(values.get(0), "Ngày làm");
         VietnamDate.requireSchedulingDate(workDate, "Ngày làm");
         LocalDate weekStart = workDate.minusDays(workDate.getDayOfWeek().getValue() - 1L);
@@ -2301,6 +2495,34 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
         } catch (SQLException e) {
             throw new DataAccessException("Không thể kiểm tra ràng buộc lịch làm.", e);
         }
+    }
+
+    @Override
+    public void confirmScheduleWeek(UUID assignmentId) {
+        requireAdministrator();
+        long numericAssignmentId = numericId(assignmentId);
+        transaction(connection -> {
+            long scheduleId;
+            try (PreparedStatement statement = connection.prepareStatement("""
+                    SELECT schedule_id FROM schedule_assignments WHERE assignment_id = ? FOR UPDATE
+                    """)) {
+                statement.setLong(1, numericAssignmentId);
+                try (ResultSet resultSet = statement.executeQuery()) {
+                    if (!resultSet.next()) {
+                        throw new IllegalArgumentException("Không tìm thấy lịch làm đã chọn.");
+                    }
+                    scheduleId = resultSet.getLong("schedule_id");
+                }
+            }
+            execute(connection, """
+                    UPDATE work_schedules SET status = 'PUBLISHED' WHERE schedule_id = ?
+                    """, statement -> statement.setLong(1, scheduleId));
+            execute(connection, """
+                    UPDATE schedule_assignments SET status = 'CONFIRMED'
+                    WHERE schedule_id = ? AND status = 'PLANNED' AND has_attendance = FALSE
+                    """, statement -> statement.setLong(1, scheduleId));
+            return null;
+        });
     }
 
     private long ensureWorkSchedule(Connection connection, LocalDate weekStart) throws SQLException {

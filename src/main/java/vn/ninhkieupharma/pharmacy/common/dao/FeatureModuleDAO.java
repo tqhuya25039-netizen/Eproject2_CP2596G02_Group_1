@@ -31,6 +31,18 @@ public interface FeatureModuleDAO {
         throw new UnsupportedOperationException("Supplier coverage reporting is not available.");
     }
 
+    default void confirmScheduleWeek(UUID assignmentId) {
+        throw new UnsupportedOperationException("Schedule confirmation is not available.");
+    }
+
+    default ModuleRow clockIn() {
+        throw new UnsupportedOperationException("Clock-in is not available.");
+    }
+
+    default ModuleRow clockOut() {
+        throw new UnsupportedOperationException("Clock-out is not available.");
+    }
+
     default void deactivatePromotion(UUID promotionId, Optional<LocalDate> endOn) {
         ModuleRow existing = findAll("UC-18").stream()
                 .filter(row -> row.id().equals(promotionId))

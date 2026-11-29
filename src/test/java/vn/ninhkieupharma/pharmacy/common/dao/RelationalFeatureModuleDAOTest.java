@@ -17,6 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 
 class RelationalFeatureModuleDAOTest {
     private final RelationalFeatureModuleDAO dao = new RelationalFeatureModuleDAO();
@@ -212,6 +213,12 @@ class RelationalFeatureModuleDAOTest {
                 new InventoryWorkflowDAO.StocktakeRequest(1, LocalDate.now(), "", List.of())));
         assertThrows(IllegalArgumentException.class, () -> adminDao.recordInventoryLoss(
                 1, 1, InventoryWorkflowDAO.LossType.DAMAGED, BigDecimal.ZERO, ""));
+    }
+
+    @Test
+    void employeeAccountCreationRejectsAnExposedRoleField() {
+        assertThrows(IllegalArgumentException.class, () -> dao.create("UC-01",
+                List.of("NV-TEST", "Test Employee", "", "", "test_admin", "STAFF", "Test@12345")));
     }
 
     @Test

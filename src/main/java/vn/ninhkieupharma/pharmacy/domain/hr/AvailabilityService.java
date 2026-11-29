@@ -21,6 +21,10 @@ public final class AvailabilityService extends SingleModuleService {
         return repository.findActiveEmployeeNames();
     }
 
+    public String findCurrentEmployeeName() {
+        return repository.findCurrentEmployeeName();
+    }
+
     public int createWeeklyAvailability(
             String employeeName, LocalDate dateInWeek, List<AvailabilitySlot> slots) {
         if (employeeName == null || employeeName.isBlank()) {
