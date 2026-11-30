@@ -10,6 +10,10 @@ public record CustomerBirthDate(LocalDate fullDate, Integer partialYear, Integer
     private static final ZoneId STORE_ZONE = ZoneId.of("Asia/Ho_Chi_Minh");
     private static final String INVALID_FORMAT = "Ngày sinh phải theo định dạng YYYY, YYYY-MM hoặc YYYY-MM-DD.";
 
+    public enum AgeEligibility {
+        ELIGIBLE, UNDERAGE, UNVERIFIED
+    }
+
     public static CustomerBirthDate parse(String value) {
         return parse(value, LocalDate.now(STORE_ZONE));
     }
@@ -48,6 +52,26 @@ public record CustomerBirthDate(LocalDate fullDate, Integer partialYear, Integer
         if (earliestDate.getYear() < 1000 || earliestDate.isAfter(today)) {
             throw new IllegalArgumentException("Ngày sinh phải hợp lệ và không ở tương lai.");
         }
+    }
+
+    public AgeEligibility minimumAgeEligibility(int minimumAge, LocalDate onDate) {
+        if (minimumAge == 0) {
+            return AgeEligibility.ELIGIBLE;
+        }
+        LocalDate cutoff = onDate.minusYears(minimumAge);
+        if (fullDate != null) {
+            return fullDate.isAfter(cutoff) ? AgeEligibility.UNDERAGE : AgeEligibility.ELIGIBLE;
+        }
+        if (partialYear == null) {
+            return AgeEligibility.UNVERIFIED;
+        }
+
+        YearMonth firstMonth = YearMonth.of(partialYear, partialMonth == null ? 1 : partialMonth);
+        YearMonth lastMonth = partialMonth == null ? YearMonth.of(partialYear, 12) : firstMonth;
+        if (firstMonth.atDay(1).isAfter(cutoff)) {
+            return AgeEligibility.UNDERAGE;
+        }
+        return lastMonth.atEndOfMonth().isAfter(cutoff) ? AgeEligibility.UNVERIFIED : AgeEligibility.ELIGIBLE;
     }
 
     public String format() {

@@ -12,6 +12,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -111,6 +112,18 @@ class RelationalFeatureModuleDAOTest {
                 () -> RelationalFeatureModuleDAO.parseMinimumAge("121"));
         assertThrows(IllegalArgumentException.class,
                 () -> RelationalFeatureModuleDAO.parseMinimumAge("not-a-number"));
+    }
+
+    @Test
+    void productDeletionRejectsSalesReceiptsAndInventoryHistory() {
+        assertDoesNotThrow(() ->
+                RelationalFeatureModuleDAO.requireProductHasNoOperationalHistory(false, false, false));
+        assertThrows(IllegalArgumentException.class, () ->
+                RelationalFeatureModuleDAO.requireProductHasNoOperationalHistory(true, false, false));
+        assertThrows(IllegalArgumentException.class, () ->
+                RelationalFeatureModuleDAO.requireProductHasNoOperationalHistory(false, true, false));
+        assertThrows(IllegalArgumentException.class, () ->
+                RelationalFeatureModuleDAO.requireProductHasNoOperationalHistory(false, false, true));
     }
 
     @Test
@@ -344,7 +357,7 @@ class RelationalFeatureModuleDAOTest {
 
     @Test
     void reportModulesRemainUnavailableToStaff() {
-        for (String moduleId : List.of("UC-10", "UC-11")) {
+        for (String moduleId : List.of("UC-11")) {
             var module = ModuleCatalog.MODULES.stream()
                     .filter(candidate -> candidate.id().equals(moduleId))
                     .findFirst()

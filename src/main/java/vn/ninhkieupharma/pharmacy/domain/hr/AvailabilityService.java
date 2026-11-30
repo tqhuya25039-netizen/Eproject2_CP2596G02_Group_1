@@ -4,16 +4,18 @@ import vn.ninhkieupharma.pharmacy.common.dao.FeatureModuleDAO;
 import vn.ninhkieupharma.pharmacy.common.service.SingleModuleService;
 import vn.ninhkieupharma.pharmacy.common.time.VietnamDate;
 
+import java.time.DayOfWeek;
 import java.time.LocalDate;
+import java.time.temporal.TemporalAdjusters;
 import java.util.List;
 
 public final class AvailabilityService extends SingleModuleService {
+    private final FeatureModuleDAO repository;
+
     public AvailabilityService(FeatureModuleDAO repository) {
         super(repository, "UC-02");
         this.repository = repository;
     }
-
-    private final FeatureModuleDAO repository;
 
     public List<String> findActiveEmployeeNames() {
         return repository.findActiveEmployeeNames();
@@ -41,7 +43,8 @@ public final class AvailabilityService extends SingleModuleService {
             }
             VietnamDate.requireSchedulingDate(slot.date(), "Ngày khả dụng");
         }
-        LocalDate weekStart = dateInWeek.with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY));
+        LocalDate weekStart = dateInWeek.with(
+                TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
         return repository.createWeeklyAvailability(employeeName.trim(), weekStart, List.copyOf(slots));
     }
 }

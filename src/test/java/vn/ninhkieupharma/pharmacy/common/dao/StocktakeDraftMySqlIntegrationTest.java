@@ -15,13 +15,14 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @EnabledIfEnvironmentVariable(named = MySqlTestSchema.ENABLED_ENV, matches = "true")
 class StocktakeDraftMySqlIntegrationTest {
     @Test
-    void draftsCanBeEditedOrCancelledAndConfirmationAppliesCountsAndLocksTheSession() throws Exception {
+    void draftsCanBeEditedAndDeletedOnCancelWhileConfirmationAppliesCountsAndLocksTheSession() throws Exception {
         try (MySqlTestSchema schema = MySqlTestSchema.withCurrentSchema()) {
             schema.runInChild(StocktakeScenario.class);
         }
@@ -93,16 +94,11 @@ class StocktakeDraftMySqlIntegrationTest {
             var cancellable = staffDao.createStocktakeDraft(staffId,
                     request(location.id(), cancellationNote, counts(currentBatches, cancellationTarget.id(), 1)));
             staffDao.cancelStocktakeDraft(staffId, cancellable.id());
-            assertEquals("CANCELLED", stocktakeStatus(cancellable.id()));
-            assertTrue(stocktakeItemCount(cancellable.id()) > 0);
+            assertFalse(stocktakeExists(cancellable.id()));
+            assertEquals(0, stocktakeItemCount(cancellable.id()));
+            assertTrue(staffDao.findAll("UC-14").stream()
+                    .noneMatch(row -> row.id().equals(cancellable.id())));
             assertEquals(quantityBeforeCancellation, inventoryQuantity(cancellationTarget.id()));
-            assertEquals(cancellationNote, staffDao.findStocktakeDetails(cancellable.id()).note());
-            assertEquals("Đã hủy", staffDao.findAll("UC-14").stream()
-                    .filter(row -> row.id().equals(cancellable.id()))
-                    .findFirst()
-                    .orElseThrow()
-                    .values()
-                    .get(4));
             assertThrows(IllegalArgumentException.class, () -> staffDao.findStocktakeDraft(cancellable.id()));
         }
 
@@ -154,16 +150,13 @@ class StocktakeDraftMySqlIntegrationTest {
             }
         }
 
-        private static String stocktakeStatus(java.util.UUID stocktakeId) throws Exception {
+        private static boolean stocktakeExists(java.util.UUID stocktakeId) throws Exception {
             try (Connection connection = DatabaseConnection.getConnection();
                  PreparedStatement statement = connection.prepareStatement(
-                         "SELECT status FROM stocktakes WHERE stocktake_id = ?")) {
+                         "SELECT 1 FROM stocktakes WHERE stocktake_id = ?")) {
                 statement.setLong(1, stocktakeId.getLeastSignificantBits());
                 try (ResultSet resultSet = statement.executeQuery()) {
-                    if (!resultSet.next()) {
-                        throw new IllegalStateException("The cancelled stocktake disappeared.");
-                    }
-                    return resultSet.getString(1);
+                    return resultSet.next();
                 }
             }
         }
@@ -175,7 +168,7 @@ class StocktakeDraftMySqlIntegrationTest {
                 statement.setLong(1, stocktakeId.getLeastSignificantBits());
                 try (ResultSet resultSet = statement.executeQuery()) {
                     if (!resultSet.next()) {
-                        throw new IllegalStateException("Could not count the retained stocktake items.");
+                        throw new IllegalStateException("Could not count the stocktake items.");
                     }
                     return resultSet.getInt(1);
                 }

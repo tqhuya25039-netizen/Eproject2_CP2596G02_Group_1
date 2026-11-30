@@ -1,12 +1,17 @@
 package vn.ninhkieupharma.pharmacy.ui;
 
+import javafx.animation.KeyFrame;
+import javafx.animation.Timeline;
 import javafx.collections.FXCollections;
 import javafx.collections.ListChangeListener;
 import javafx.collections.ObservableList;
 import javafx.collections.transformation.FilteredList;
+import javafx.beans.Observable;
+import javafx.beans.binding.Bindings;
 import javafx.beans.property.ObjectProperty;
 import javafx.beans.property.SimpleBooleanProperty;
 import javafx.beans.property.SimpleObjectProperty;
+import javafx.beans.value.ObservableBooleanValue;
 import javafx.event.ActionEvent;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -57,6 +62,7 @@ import javafx.scene.layout.ColumnConstraints;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.RowConstraints;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
@@ -74,12 +80,15 @@ import vn.ninhkieupharma.pharmacy.common.service.ModuleCatalog;
 import vn.ninhkieupharma.pharmacy.common.time.VietnamDate;
 import vn.ninhkieupharma.pharmacy.common.auth.UserRole;
 import vn.ninhkieupharma.pharmacy.common.dao.DataAccessException;
+import vn.ninhkieupharma.pharmacy.common.dao.FeatureModuleDAO.SupplierCoveragePeriod;
 import vn.ninhkieupharma.pharmacy.common.dao.InventoryWorkflowDAO;
+import vn.ninhkieupharma.pharmacy.common.dao.RelationalFeatureModuleDAO;
 import vn.ninhkieupharma.pharmacy.domain.inventory.InventoryWorkflowService;
 import vn.ninhkieupharma.pharmacy.domain.hr.StoreScheduleService;
 import vn.ninhkieupharma.pharmacy.domain.hr.AvailabilityService;
 import vn.ninhkieupharma.pharmacy.domain.hr.AttendanceService;
 import vn.ninhkieupharma.pharmacy.domain.hr.AvailabilitySlot;
+import vn.ninhkieupharma.pharmacy.domain.sales.PromotionStatus;
 import vn.ninhkieupharma.pharmacy.domain.sales.PromotionsLoyaltyService;
 import vn.ninhkieupharma.pharmacy.domain.sales.CustomerBirthDate;
 import vn.ninhkieupharma.pharmacy.domain.sales.CustomerLoyaltyService;
@@ -94,6 +103,11 @@ import vn.ninhkieupharma.pharmacy.domain.sales.SaleReceipt;
 import vn.ninhkieupharma.pharmacy.domain.sales.SaleStockPreview;
 import vn.ninhkieupharma.pharmacy.domain.sales.SalesReport;
 import vn.ninhkieupharma.pharmacy.domain.sales.SalesService;
+import vn.ninhkieupharma.pharmacy.domain.catalog.ProductCategoriesService;
+import vn.ninhkieupharma.pharmacy.domain.catalog.SuppliersService;
+import vn.ninhkieupharma.pharmacy.domain.hr.AttendanceService;
+import vn.ninhkieupharma.pharmacy.domain.hr.AvailabilityService;
+import vn.ninhkieupharma.pharmacy.domain.hr.AvailabilitySlot;
 
 import java.awt.Desktop;
 import java.io.BufferedWriter;
@@ -105,10 +119,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.NumberFormat;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.LocalTime;
-import java.time.DayOfWeek;
 import java.time.YearMonth;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -127,6 +141,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.stream.IntStream;
@@ -148,6 +163,8 @@ public class PageRenderer {
                     .appendPattern(":ss")
                     .optionalEnd()
                     .toFormatter();
+
+    static final ObservableBooleanValue REQUIRED = new SimpleBooleanProperty(true);
     private enum ReportRange {
         CUSTOM("Khoảng ngày", null),
         MONTH("Tháng", SalesReport.Period.MONTH),
@@ -217,6 +234,7 @@ public class PageRenderer {
             TextArea note,
             Label subtotal,
             Label status,
+            Label orderError,
             Label stockStatus,
             Button checkStockButton,
             Button savePendingButton,
@@ -238,7 +256,12 @@ public class PageRenderer {
     private record CustomerFilters(VBox container, ComboBox<String> status, Button applyButton) {
     }
 
-    private record ReportFilters(VBox container, List<Node> fields, Button applyButton) {
+    private record SupplierCoverageFilters(
+            VBox container,
+            ComboBox<SupplierCoveragePeriod> period,
+            DatePicker from,
+            DatePicker to,
+            Button applyButton) {
     }
 
     record TrendChartData(
@@ -345,6 +368,10 @@ public class PageRenderer {
         HBox.setHgrow(search, Priority.ALWAYS);
 
         RenderedTable renderedTable = createTable(module, featureService, featureService.findAll(module));
+        FlowPane supplierCoverageCharts = "UC-11".equals(module.id()) ? new FlowPane() : null;
+        if (supplierCoverageCharts != null) {
+            supplierCoverageCharts.getStyleClass().add("report-chart-row");
+        }
         SalesCustomerEntry salesCustomerEntry = "UC-17".equals(module.id())
                 && userRole == UserRole.STAFF
                 ? createSalesCustomerEntry(module, featureService, renderedTable)
@@ -361,15 +388,14 @@ public class PageRenderer {
         PromotionFilters promotionFilters = null;
         CustomerFilters customerFilters = null;
         InventoryFilters inventoryFilters = null;
-        ReportFilters reportFilters = null;
+        SupplierCoverageFilters supplierCoverageFilters = null;
         ProductFilters productFilters = null;
         ComboBox<String> workflowStatusFilter = null;
         if ("UC-12".equals(module.id()) || "UC-14".equals(module.id())) {
             workflowStatusFilter = new ComboBox<>(FXCollections.observableArrayList(
                     Localization.text("Tất cả trạng thái"),
                     Localization.text("Chưa xác nhận"),
-                    Localization.text("Đã xác nhận"),
-                    Localization.text("Đã hủy")));
+                    Localization.text("Đã xác nhận")));
             workflowStatusFilter.getSelectionModel().selectFirst();
         }
         Node filters = null;
@@ -380,12 +406,15 @@ public class PageRenderer {
                 InventoryFilters capturedFilters = inventoryFilters;
                 capturedFilters.applyButton().setOnAction(event -> applyInventoryFilters(
                         renderedTable.filteredRows(), search, capturedFilters));
-            } else if ("UC-10".equals(module.id()) || "UC-11".equals(module.id())) {
-                reportFilters = createReportFilters(module);
-                filters = reportFilters.container();
-                ReportFilters capturedFilters = reportFilters;
-                capturedFilters.applyButton().setOnAction(event -> applyReportFilters(
-                        renderedTable.filteredRows(), search, capturedFilters));
+            } else if ("UC-11".equals(module.id())) {
+                supplierCoverageFilters = createSupplierCoverageFilters();
+                filters = supplierCoverageFilters.container();
+                SupplierCoverageFilters capturedFilters = supplierCoverageFilters;
+                capturedFilters.applyButton().setOnAction(event -> applySupplierCoverageFilters(
+                        module, (SuppliersService) featureService, renderedTable, search,
+                        capturedFilters, supplierCoverageCharts));
+                supplierCoverageCharts.getChildren().setAll(
+                        createReportCharts(module, featureService, renderedTable.source()).getChildren());
             } else {
                 filters = createFilters(module, filterInputs, renderedTable.filteredRows(), search);
             }
@@ -429,7 +458,7 @@ public class PageRenderer {
             PromotionFilters capturedFilters = promotionFilters;
             CustomerFilters capturedCustomerFilters = customerFilters;
             InventoryFilters capturedInventoryFilters = inventoryFilters;
-            ReportFilters capturedReportFilters = reportFilters;
+            SupplierCoverageFilters capturedSupplierCoverageFilters = supplierCoverageFilters;
             ProductFilters capturedProductFilters = productFilters;
             ComboBox<String> capturedWorkflowStatusFilter = workflowStatusFilter;
             search.textProperty().addListener((observable, oldValue, newValue) -> {
@@ -439,9 +468,8 @@ public class PageRenderer {
                 } else if (capturedInventoryFilters != null) {
                     applyInventoryFilters(
                             renderedTable.filteredRows(), search, capturedInventoryFilters);
-                } else if (capturedReportFilters != null) {
-                    applyReportFilters(
-                            renderedTable.filteredRows(), search, capturedReportFilters);
+                } else if (capturedSupplierCoverageFilters != null) {
+                    applySupplierCoverageSearch(renderedTable.filteredRows(), search);
                 } else if (capturedProductFilters != null) {
                     applyProductFilters(
                             renderedTable.filteredRows(), search, capturedProductFilters);
@@ -467,6 +495,7 @@ public class PageRenderer {
         actions.setAlignment(Pos.CENTER_LEFT);
         actions.setMaxWidth(Double.MAX_VALUE);
         actions.getStyleClass().add("action-bar");
+        Node promotionActions = actions;
         search.setMinWidth(260);
         search.setPrefWidth(420);
         search.setMaxWidth(Double.MAX_VALUE);
@@ -483,8 +512,15 @@ public class PageRenderer {
             Button refreshButton = new Button(Localization.text("Làm mới"));
             refreshButton.getStyleClass().add("button-secondary");
             InventoryFilters capturedInventoryFilters = inventoryFilters;
+            SupplierCoverageFilters capturedCoverageFilters = supplierCoverageFilters;
             ComboBox<String> capturedRefreshStatusFilter = workflowStatusFilter;
             refreshButton.setOnAction(event -> {
+                if (capturedCoverageFilters != null) {
+                    applySupplierCoverageFilters(
+                            module, (SuppliersService) featureService, renderedTable, search,
+                            capturedCoverageFilters, supplierCoverageCharts);
+                    return;
+                }
                 refreshRows(renderedTable, featureService, module);
                 if (capturedInventoryFilters != null) {
                     applyInventoryFilters(renderedTable.filteredRows(), search, capturedInventoryFilters);
@@ -681,8 +717,8 @@ public class PageRenderer {
             });
             actions.getChildren().addAll(
                     stocktakeButton, confirmButton, editButton, cancelStocktakeButton, detailsButton);
-        } else if ("UC-02".equals(module.id())) {
-            if (userRole == UserRole.STAFF) {
+        } else if ("UC-02".equals(module.id()) && userRole == UserRole.STAFF) {
+            {
                 Button registerButton = new Button(Localization.text("Đăng ký lịch tuần"));
                 registerButton.getStyleClass().add("button-primary");
                 registerButton.setOnAction(event -> createWeeklyAvailabilityDialog(
@@ -779,7 +815,14 @@ public class PageRenderer {
             clockOutButton.setOnAction(event -> runMutation(
                     () -> ((AttendanceService) featureService).clockOut(),
                     () -> refreshRows(renderedTable, featureService, module)));
-            actions.getChildren().addAll(clockInButton, clockOutButton);
+            Button recordButton = new Button(module.actionLabel());
+            recordButton.getStyleClass().add("button-secondary");
+            recordButton.setOnAction(event -> createStaffAttendanceDialog(
+                    module, featureService, renderedTable));
+            actions.getChildren().addAll(clockInButton, clockOutButton, recordButton);
+        } else if ("UC-18".equals(module.id())) {
+            promotionActions = configurePromotionActions(
+                    module, (PromotionsLoyaltyService) featureService, renderedTable, actions);
         } else if (canWriteModule(module.id(), userRole)) {
             Button addButton = new Button(module.actionLabel());
             addButton.getStyleClass().add("button-primary");
@@ -788,11 +831,19 @@ public class PageRenderer {
                         module, featureService, renderedTable, null));
             } else {
                 addButton.setOnAction(event -> editRow(module, featureService, null)
-                        .ifPresent(values -> runMutation(() -> featureService.create(module, values),
+                        .ifPresent(values -> runModuleMutation(module, () -> featureService.create(module, values),
                                 () -> refreshRows(renderedTable, featureService, module))));
             }
 
             actions.getChildren().add(addButton);
+            if ("UC-02".equals(module.id())) {
+                Button weeklyAvailabilityButton =
+                        new Button(Localization.text("Đăng ký khả dụng theo tuần"));
+                weeklyAvailabilityButton.getStyleClass().add("button-secondary");
+                weeklyAvailabilityButton.setOnAction(event -> createWeeklyAvailabilityDialog(
+                        module, (AvailabilityService) featureService, featureService, renderedTable));
+                actions.getChildren().add(weeklyAvailabilityButton);
+            }
             {
                 Button editButton = new Button(Localization.text("Chỉnh sửa"));
                 editButton.getStyleClass().add("button-secondary");
@@ -807,7 +858,7 @@ public class PageRenderer {
                             editCustomerRow(module, featureService, renderedTable, selected);
                         } else {
                             editRow(module, featureService, selected)
-                                    .ifPresent(values -> runMutation(
+                                    .ifPresent(values -> runModuleMutation(module,
                                             () -> featureService.update(module, selected.id(), values),
                                             () -> refreshRows(renderedTable, featureService, module)));
                         }
@@ -878,16 +929,14 @@ public class PageRenderer {
                     actions.getChildren().add(editButton);
                     if (canDeleteModule(module.id(), userRole)) {
                         Button deleteButton = new Button(Localization.text(
-                                "UC-18".equals(module.id()) ? "Vô hiệu hóa"
-                                        : "UC-16".equals(module.id()) ? "Lưu trữ"
-                                        : "Xóa"));
+                                "UC-16".equals(module.id()) ? "Lưu trữ" : "Xóa"));
                         deleteButton.getStyleClass().add("button-secondary");
                         deleteButton.disableProperty().bind(
                                 renderedTable.table().getSelectionModel().selectedItemProperty().isNull());
                         deleteButton.setOnAction(event -> {
                             ModuleRow selected = renderedTable.table().getSelectionModel().getSelectedItem();
                             if (selected != null && confirmDelete(module)) {
-                                runMutation(() -> featureService.delete(module, selected.id()),
+                                runModuleMutation(module, () -> featureService.delete(module, selected.id()),
                                         () -> refreshRows(renderedTable, featureService, module));
                             }
                         });
@@ -903,7 +952,7 @@ public class PageRenderer {
                         removeProfile.setOnAction(event -> {
                             ModuleRow selected = renderedTable.table().getSelectionModel().getSelectedItem();
                             if (selected != null && confirmPermanentCustomerDeletion(selected)) {
-                                runMutation(() -> featureServices.customerLoyaltyService()
+                                runModuleMutation(module, () -> featureServices.customerLoyaltyService()
                                                 .deleteWithoutSales(selected.id()),
                                         () -> refreshRows(renderedTable, featureService, module));
                             }
@@ -922,22 +971,6 @@ public class PageRenderer {
                     });
                     actions.getChildren().add(historyButton);
                 }
-                if ("UC-18".equals(module.id())) {
-                    Button endNowButton = new Button(Localization.text("Kết thúc ngay"));
-                    endNowButton.getStyleClass().add("button-secondary");
-                    endNowButton.disableProperty().bind(
-                            renderedTable.table().getSelectionModel().selectedItemProperty().isNull());
-                    endNowButton.setOnAction(event -> {
-                        ModuleRow selected = renderedTable.table().getSelectionModel().getSelectedItem();
-                        if (selected != null && confirmEndPromotionImmediately()) {
-                            runMutation(
-                                    () -> ((PromotionsLoyaltyService) featureService)
-                                            .finishImmediately(module, selected.id()),
-                                    () -> refreshRows(renderedTable, featureService, module));
-                        }
-                    });
-                    actions.getChildren().add(endNowButton);
-                }
             }
         }
 
@@ -951,7 +984,10 @@ public class PageRenderer {
                 page.getChildren().add(createReportSummary(module, featureService));
             }
             page.getChildren().addAll(
-                    filters, actions, createReportCharts(module, featureService), renderedTable.table());
+                    filters, actions,
+                    supplierCoverageCharts == null
+                            ? createReportCharts(module, featureService) : supplierCoverageCharts,
+                    renderedTable.table());
         } else {
             String note = salesCustomerEntry != null
                     ? "Nhân viên lưu đơn Pending để có thể sửa/hủy; tồn kho và điểm chỉ cập nhật khi hoàn tất."
@@ -967,7 +1003,7 @@ public class PageRenderer {
             supportNote.setWrapText(true);
             if ("UC-18".equals(module.id())) {
                 page.getChildren().addAll(title, description, supportNote,
-                        createExchangeRateInformation(), filters, actions, renderedTable.table());
+                        createExchangeRateInformation(), filters, promotionActions, renderedTable.table());
             } else if (salesCustomerEntry != null) {
                 Label ordersHeading = new Label(Localization.text("Danh sách đơn bán"));
                 ordersHeading.getStyleClass().add("section-title");
@@ -982,6 +1018,100 @@ public class PageRenderer {
             }
         }
         return page;
+    }
+
+    private Node configurePromotionActions(
+            ModuleDefinition module, PromotionsLoyaltyService service, RenderedTable renderedTable, FlowPane actions) {
+        var selection = renderedTable.table().getSelectionModel();
+        ObjectProperty<LocalDate> today = refreshPromotionDateWhileAttached(renderedTable);
+        Button view = new Button(Localization.text("Xem chi tiết"));
+        view.getStyleClass().add("button-secondary");
+        view.disableProperty().bind(selection.selectedItemProperty().isNull());
+        view.setOnAction(event -> showPromotionDetails(module, selection.getSelectedItem()));
+        if (!canWriteModule(module.id(), userRole)) {
+            actions.getChildren().add(view);
+            return actions;
+        }
+
+        var selectedStatus = Bindings.createObjectBinding(() -> {
+            ModuleRow row = selection.getSelectedItem();
+            return row == null ? null : PromotionStatus.at(row, today.get());
+        }, selection.selectedItemProperty(), today);
+        var pending = selectedStatus.isEqualTo(PromotionStatus.PENDING);
+        var canConfirm = Bindings.createBooleanBinding(() -> {
+            ModuleRow row = selection.getSelectedItem();
+            return row != null && pending.get() && !LocalDate.parse(row.values().get(6)).isBefore(today.get());
+        }, pending, selection.selectedItemProperty(), today);
+        Runnable refresh = () -> refreshRows(renderedTable, service, module);
+
+        Button add = new Button(module.actionLabel());
+        add.getStyleClass().add("button-primary");
+        add.setOnAction(event -> createPromotionDialog(module, service, null)
+                .ifPresent(values -> runModuleMutation(module, () -> service.create(module, values), refresh)));
+        Button edit = new Button(Localization.text("Chỉnh sửa"));
+        edit.disableProperty().bind(pending.not());
+        edit.setOnAction(event -> {
+            ModuleRow row = selection.getSelectedItem();
+            createPromotionDialog(module, service, row).ifPresent(values ->
+                    runModuleMutation(module, () -> service.update(module, row.id(), values), refresh));
+        });
+        Button confirm = new Button(Localization.text("Xác nhận chương trình"));
+        confirm.disableProperty().bind(canConfirm.not());
+        confirm.setOnAction(event -> {
+            ModuleRow row = selection.getSelectedItem();
+            if (confirmPromotionAction(row, "Xác nhận chương trình",
+                    "Bạn có chắc muốn xác nhận chương trình đang chọn?")) {
+                runModuleMutation(module, () -> service.confirm(module, row.id()), refresh);
+            }
+        });
+        Button delete = new Button(Localization.text("Xóa chương trình"));
+        delete.disableProperty().bind(pending.not());
+        delete.setOnAction(event -> {
+            ModuleRow row = selection.getSelectedItem();
+            if (confirmPromotionAction(row, "Xóa chương trình",
+                    "Bạn có chắc muốn xóa chương trình đang chờ xác nhận?")) {
+                runModuleMutation(module, () -> service.delete(module, row.id()), refresh);
+            }
+        });
+        Button disable = new Button(Localization.text("Vô hiệu hóa ngay"));
+        disable.disableProperty().bind(selectedStatus.isNotEqualTo(PromotionStatus.CONFIRMED)
+                .and(selectedStatus.isNotEqualTo(PromotionStatus.ACTIVE)));
+        disable.setOnAction(event -> {
+            ModuleRow row = selection.getSelectedItem();
+            if (confirmPromotionAction(row, "Vô hiệu hóa ngay",
+                    "Bạn có chắc muốn vô hiệu hóa chương trình đang chọn?")) {
+                runModuleMutation(module, () -> service.disable(module, row.id()), refresh);
+            }
+        });
+        List.of(edit, confirm, delete, disable).forEach(button -> button.getStyleClass().add("button-secondary"));
+        actions.getChildren().addAll(add, view, edit, confirm, delete, disable);
+        return actions;
+    }
+
+    private ObjectProperty<LocalDate> refreshPromotionDateWhileAttached(RenderedTable renderedTable) {
+        TableView<ModuleRow> table = renderedTable.table();
+        ObjectProperty<LocalDate> today = new SimpleObjectProperty<>(VietnamDate.today());
+        Timeline calendar = new Timeline(new KeyFrame(
+                javafx.util.Duration.minutes(1), event -> today.set(VietnamDate.today())));
+        calendar.setCycleCount(Timeline.INDEFINITE);
+        today.addListener((observable, previous, current) -> {
+            ModuleRow selected = table.getSelectionModel().getSelectedItem();
+            // Reapply the current filters to the same rows when the date changes.
+            renderedTable.source().setAll(List.copyOf(renderedTable.source()));
+            if (selected != null && table.getItems().contains(selected)) {
+                table.getSelectionModel().select(selected);
+            }
+            table.refresh();
+        });
+        table.sceneProperty().addListener((observable, previous, current) -> {
+            if (current == null) {
+                calendar.stop();
+            } else {
+                today.set(VietnamDate.today());
+                calendar.playFromStart();
+            }
+        });
+        return today;
     }
 
     private void createWeeklyAvailabilityDialog(
@@ -1002,11 +1132,10 @@ public class PageRenderer {
         employee.setMaxWidth(Double.MAX_VALUE);
         if (userRole == UserRole.STAFF) {
             try {
-                String currentEmployee = availabilityService.findCurrentEmployeeName();
-                employee.setValue(currentEmployee);
+                employee.setValue(availabilityService.findCurrentEmployeeName());
                 employee.setDisable(true);
             } catch (IllegalArgumentException | IllegalStateException | SecurityException
-                     | vn.ninhkieupharma.pharmacy.common.dao.DataAccessException exception) {
+                     | DataAccessException exception) {
                 showInformation(Localization.text("Không thể xác định nhân viên"),
                         Localization.text(exception.getMessage()));
                 return;
@@ -1030,50 +1159,63 @@ public class PageRenderer {
                     + start.format(VIETNAMESE_DATE_FORMAT) + " – "
                     + end.format(VIETNAMESE_DATE_FORMAT));
         };
-        String[] shiftNames = {"Ca sáng", "Ca chiều", "Ca tối"};
-        java.time.LocalTime[] shiftStarts = {
-                java.time.LocalTime.of(7, 0),
-                java.time.LocalTime.of(13, 0),
-                java.time.LocalTime.of(17, 0)
+        String[] dayNames = {
+                "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"
         };
-        java.time.LocalTime[] shiftEnds = {
-                java.time.LocalTime.of(12, 0),
-                java.time.LocalTime.of(17, 0),
-                java.time.LocalTime.of(22, 0)
-        };
-        List<CheckBox> availableShifts = new ArrayList<>();
+        List<CheckBox> availableDays = new ArrayList<>();
+        List<TextField> startTimes = new ArrayList<>();
+        List<TextField> endTimes = new ArrayList<>();
         GridPane availabilityGrid = new GridPane();
         availabilityGrid.setHgap(12);
         availabilityGrid.setVgap(8);
-        for (int column = 0; column < shiftNames.length; column++) {
-            CheckBox available = new CheckBox(Localization.text(shiftNames[column])
-                    + " (" + shiftStarts[column] + "–" + shiftEnds[column] + ")");
-            available.setSelected(true);
-            availableShifts.add(available);
-            availabilityGrid.add(available, column, 0);
+        Label startHeading = new Label(Localization.text("Giờ bắt đầu"));
+        Label endHeading = new Label(Localization.text("Giờ kết thúc"));
+        availabilityGrid.add(startHeading, 1, 0);
+        availabilityGrid.add(endHeading, 2, 0);
+        for (int day = 0; day < dayNames.length; day++) {
+            CheckBox available = new CheckBox(Localization.text(dayNames[day]));
+            TextField start = new TextField("08:00");
+            TextField end = new TextField("17:00");
+            start.setPrefColumnCount(6);
+            end.setPrefColumnCount(6);
+            availableDays.add(available);
+            startTimes.add(start);
+            endTimes.add(end);
+            availabilityGrid.add(available, 0, day + 1);
+            availabilityGrid.add(start, 1, day + 1);
+            availabilityGrid.add(end, 2, day + 1);
         }
-        Runnable updateAvailableShifts = () -> {
+        Runnable updateAvailableDays = () -> {
             LocalDate selectedDate = weekDate.getValue();
             if (selectedDate == null) {
-                availableShifts.forEach(shift -> {
-                    shift.setSelected(false);
-                    shift.setDisable(true);
+                availableDays.forEach(day -> {
+                    day.setSelected(false);
+                    day.setDisable(true);
                 });
                 return;
             }
-            availableShifts.forEach(shift -> shift.setDisable(false));
+            LocalDate weekStart = selectedDate.with(
+                    TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+            for (int day = 0; day < availableDays.size(); day++) {
+                CheckBox available = availableDays.get(day);
+                boolean allowed = VietnamDate.isSchedulingDateAllowed(weekStart.plusDays(day));
+                available.setDisable(!allowed);
+                if (!allowed) {
+                    available.setSelected(false);
+                }
+            }
         };
         weekDate.valueProperty().addListener((observable, oldValue, newValue) -> {
             updateWeekRange.run();
-            updateAvailableShifts.run();
+            updateAvailableDays.run();
         });
         updateWeekRange.run();
-        updateAvailableShifts.run();
+        updateAvailableDays.run();
 
         TextField note = new TextField();
         note.setPromptText(Localization.text("Ghi chú chung cho các ngày"));
         Label guidance = new Label(Localization.text(
-                "Chọn một ngày bất kỳ trong tuần để đại diện cho tuần đó, sau đó chọn một hoặc nhiều trong 3 ca làm."));
+                "Chọn ngày khả dụng, nhập giờ bắt đầu và giờ kết thúc. Chỉ lưu thời gian nhân viên có thể làm, không tạo ca phân công cửa hàng."));
         guidance.setWrapText(true);
         guidance.getStyleClass().add("helper-text");
         GridPane fields = new GridPane();
@@ -1082,7 +1224,7 @@ public class PageRenderer {
         fields.setPadding(new Insets(12, 0, 8, 0));
         fields.add(new Label(Localization.text("Nhân viên")), 0, 0);
         fields.add(employee, 1, 0);
-        fields.add(new Label(Localization.text("Ngày đại diện của tuần")), 0, 1);
+        fields.add(new Label(Localization.text("Tuần bắt đầu")), 0, 1);
         fields.add(weekDate, 1, 1);
         fields.add(weekRange, 1, 2);
         fields.add(availabilityGrid, 0, 3, 2, 1);
@@ -1113,15 +1255,22 @@ public class PageRenderer {
         LocalDate weekStart = selectedDate.with(
                 TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
         List<AvailabilitySlot> slots = new ArrayList<>();
-        for (int shift = 0; shift < availableShifts.size(); shift++) {
-            if (!availableShifts.get(shift).isSelected()) {
+        for (int day = 0; day < availableDays.size(); day++) {
+            if (!availableDays.get(day).isSelected()) {
                 continue;
             }
-            slots.add(new AvailabilitySlot(
-                    selectedDate,
-                    shiftStarts[shift],
-                    shiftEnds[shift],
-                    note.getText().trim()));
+            try {
+                slots.add(new AvailabilitySlot(
+                        weekStart.plusDays(day),
+                        LocalTime.parse(startTimes.get(day).getText().trim(), TIME_INPUT_FORMAT),
+                        LocalTime.parse(endTimes.get(day).getText().trim(), TIME_INPUT_FORMAT),
+                        note.getText().trim()));
+            } catch (DateTimeParseException | IllegalArgumentException exception) {
+                showInformation(
+                        Localization.text("Không thể đăng ký khả dụng"),
+                        Localization.text("Giờ phải theo định dạng H:mm; giờ bắt đầu phải sớm hơn giờ kết thúc."));
+                return;
+            }
         }
         int[] createdCount = new int[1];
         runMutation(
@@ -1143,13 +1292,15 @@ public class PageRenderer {
                 option -> Localization.text(option.label));
         DatePicker from = reportDatePicker(today.withDayOfMonth(1));
         DatePicker to = reportDatePicker(today);
-        FlowPane dates = new FlowPane(10, 8, reportField("Từ ngày", from), reportField("Đến ngày", to));
+        FlowPane dates = new FlowPane(10, 8, requiredReportField("Từ ngày", from), requiredReportField("Đến ngày", to));
         TextField year = new TextField(Integer.toString(today.getYear()));
         year.setPrefWidth(88);
         ComboBox<Integer> selection = new ComboBox<>();
         Label selectionLabel = new Label();
-        VBox selectionField = new VBox(5, selectionLabel, selection);
-        FlowPane preset = new FlowPane(10, 8, reportField("Năm", year), selectionField);
+        selectionLabel.getStyleClass().add("field-label");
+        selectionLabel.setLabelFor(selection);
+        VBox selectionField = new VBox(5, withRequiredMarker(selectionLabel, REQUIRED), selection);
+        FlowPane preset = new FlowPane(10, 8, requiredReportField("Năm", year), selectionField);
         dates.visibleProperty().bind(range.valueProperty().isEqualTo(ReportRange.CUSTOM));
         dates.managedProperty().bind(dates.visibleProperty());
         preset.visibleProperty().bind(dates.visibleProperty().not());
@@ -1182,14 +1333,10 @@ public class PageRenderer {
         print.getStyleClass().add("button-secondary");
         export.setDisable(true);
         print.setDisable(true);
-        FlowPane periods = new FlowPane(10, 8, reportField("Kỳ báo cáo", range), dates, preset);
+        FlowPane periods = new FlowPane(10, 8, requiredReportField("Kỳ báo cáo", range), dates, preset);
         FlowPane dimensions = new FlowPane(10, 8, reportField("Nhân viên", employee),
                 reportField("Thuốc / Sản phẩm", product), reportField("Danh mục", category));
-        Label filterError = new Label();
-        filterError.setWrapText(true);
-        filterError.getStyleClass().add("report-filter-error");
-        filterError.visibleProperty().bind(filterError.textProperty().isNotEmpty());
-        filterError.managedProperty().bind(filterError.visibleProperty());
+        Label filterError = formErrorLabel();
         VBox filters = new VBox(12, periods, dimensions, new FlowPane(10, 8, generate), filterError);
         filters.getStyleClass().add("filter-bar");
 
@@ -1303,6 +1450,10 @@ public class PageRenderer {
         Label label = new Label(Localization.text(title));
         label.setLabelFor(control);
         return new VBox(5, label, control);
+    }
+
+    private static VBox requiredReportField(String title, Node control) {
+        return new VBox(5, formFieldLabel(Localization.text(title), control, REQUIRED), control);
     }
 
     private static <T> ComboBox<T> reportCombo(List<T> options, Function<T, String> label) {
@@ -1680,42 +1831,59 @@ public class PageRenderer {
         return filters;
     }
 
-    private ReportFilters createReportFilters(ModuleDefinition module) {
+    private SupplierCoverageFilters createSupplierCoverageFilters() {
+        LocalDate today = LocalDate.now();
+        ComboBox<SupplierCoveragePeriod> period = new ComboBox<>(
+                FXCollections.observableArrayList(SupplierCoveragePeriod.values()));
+        period.setValue(SupplierCoveragePeriod.MONTH);
+        period.setMaxWidth(Double.MAX_VALUE);
+        period.setConverter(new StringConverter<>() {
+            @Override
+            public String toString(SupplierCoveragePeriod value) {
+                if (value == null) {
+                    return "";
+                }
+                return Localization.text(switch (value) {
+                    case MONTH -> "Tháng";
+                    case QUARTER -> "Quý";
+                    case YEAR -> "Năm";
+                });
+            }
+
+            @Override
+            public SupplierCoveragePeriod fromString(String value) {
+                return java.util.Arrays.stream(SupplierCoveragePeriod.values())
+                        .filter(candidate -> toString(candidate).equals(value))
+                        .findFirst()
+                        .orElseThrow(() -> new IllegalArgumentException("Invalid coverage period."));
+            }
+        });
+        DatePicker from = new DatePicker(today.withDayOfYear(1));
+        from.setPromptText(Localization.text("Từ ngày"));
+        DatePicker to = new DatePicker(today);
+        to.setPromptText(Localization.text("Đến ngày"));
+        from.setMaxWidth(Double.MAX_VALUE);
+        to.setMaxWidth(Double.MAX_VALUE);
+
         GridPane fieldsGrid = new GridPane();
         fieldsGrid.setHgap(12);
         fieldsGrid.setVgap(10);
-        for (int index = 0; index < 3; index++) {
-            ColumnConstraints column = new ColumnConstraints();
-            column.setPercentWidth(100.0 / 3);
-            column.setHgrow(Priority.ALWAYS);
-            column.setFillWidth(true);
-            fieldsGrid.getColumnConstraints().add(column);
-        }
-
-        List<Node> fields = new ArrayList<>();
-        for (int index = 0; index < module.columns().size(); index++) {
-            Control field;
-            if (index == 1 && "UC-10".equals(module.id())) {
-                field = createCatalogFilter("UC-07", 0, module.columns().get(index));
-            } else if (index == 1 && "UC-11".equals(module.id())) {
-                field = createCatalogFilter("UC-09", 1, module.columns().get(index));
-            } else {
-                TextField textField = new TextField();
-                textField.setMinWidth(90);
-                textField.setPrefWidth(160);
-                field = textField;
-            }
-            field.setMaxWidth(Double.MAX_VALUE);
-            fields.add(field);
-
-            Label label = new Label(Localization.text(module.columns().get(index)));
-            label.setWrapText(true);
-            label.getStyleClass().add("overview-label");
-            VBox fieldGroup = new VBox(5, label, field);
-            GridPane.setHgrow(fieldGroup, Priority.ALWAYS);
-            fieldsGrid.add(fieldGroup, index % 3, index / 3);
-        }
-
+        ColumnConstraints periodColumn = new ColumnConstraints();
+        periodColumn.setPercentWidth(28);
+        periodColumn.setHgrow(Priority.ALWAYS);
+        ColumnConstraints rangeColumn = new ColumnConstraints();
+        rangeColumn.setPercentWidth(72);
+        rangeColumn.setHgrow(Priority.ALWAYS);
+        fieldsGrid.getColumnConstraints().addAll(periodColumn, rangeColumn);
+        VBox periodField = new VBox(5, new Label(Localization.text("Gộp theo")), period);
+        HBox dateRange = new HBox(10, from, to);
+        HBox.setHgrow(from, Priority.ALWAYS);
+        HBox.setHgrow(to, Priority.ALWAYS);
+        VBox dateField = new VBox(5, new Label(Localization.text("Khoảng ngày")), dateRange);
+        fieldsGrid.add(periodField, 0, 0);
+        fieldsGrid.add(dateField, 1, 0);
+        GridPane.setHgrow(periodField, Priority.ALWAYS);
+        GridPane.setHgrow(dateField, Priority.ALWAYS);
         Button applyButton = new Button(Localization.text("Áp dụng"));
         applyButton.getStyleClass().add("button-secondary");
         HBox actions = new HBox(applyButton);
@@ -1724,7 +1892,7 @@ public class PageRenderer {
         VBox container = new VBox(10, fieldsGrid, actions);
         container.setMaxWidth(Double.MAX_VALUE);
         container.getStyleClass().add("filter-bar");
-        return new ReportFilters(container, List.copyOf(fields), applyButton);
+        return new SupplierCoverageFilters(container, period, from, to, applyButton);
     }
 
     private ProductFilters createProductFilters(ModuleDefinition module, List<ModuleRow> products) {
@@ -1931,21 +2099,6 @@ public class PageRenderer {
                 && (maximumPrice == null || price.compareTo(maximumPrice) <= 0);
     }
 
-    private ComboBox<String> createCatalogFilter(String moduleId, int valueIndex, String prompt) {
-        ModuleDefinition sourceModule = moduleDefinition(moduleId);
-        FeatureModuleService sourceService = featureServices.forModule(sourceModule);
-        List<String> options = sourceService.findAll(sourceModule).stream()
-                .filter(row -> row.values().size() > valueIndex)
-                .map(row -> row.values().get(valueIndex))
-                .filter(value -> !value.isBlank())
-                .distinct()
-                .toList();
-        ComboBox<String> filter = new ComboBox<>(FXCollections.observableArrayList(options));
-        filter.setPromptText(Localization.text(prompt));
-        filter.setMaxWidth(Double.MAX_VALUE);
-        return filter;
-    }
-
     private InventoryFilters createInventoryFilters() {
         DatePicker movementFrom = new DatePicker();
         movementFrom.setPromptText(Localization.text("Biến động từ ngày"));
@@ -2150,13 +2303,28 @@ public class PageRenderer {
             file = file.resolveSibling(file.getFileName() + ".csv");
         }
         try {
-            writeCsvReport(file, module, List.copyOf(rows));
+            List<ModuleRow> exportRows = "UC-11".equals(module.id())
+                    ? supplierCoverageExportRows(rows) : List.copyOf(rows);
+            writeCsvReport(file, module, exportRows);
             showInformation(Localization.text("Xuất báo cáo"),
                     Localization.text("Đã xuất báo cáo thành công.") + "\n" + file);
         } catch (IOException exception) {
             showInformation(Localization.text("Xuất báo cáo"),
                     Localization.text("Không thể xuất báo cáo.") + "\n" + exception.getMessage());
         }
+    }
+
+    static List<ModuleRow> supplierCoverageExportRows(List<ModuleRow> rows) {
+        return rows.stream()
+                .map(row -> {
+                    if (row.values().size() != 5) {
+                        throw new IllegalArgumentException("Supplier coverage rows must have five columns.");
+                    }
+                    List<String> values = new ArrayList<>(row.values());
+                    values.set(4, Localization.text(values.get(4)));
+                    return new ModuleRow(row.id(), values);
+                })
+                .toList();
     }
 
     static void writeCsvReport(Path file, ModuleDefinition module, List<ModuleRow> rows)
@@ -2206,10 +2374,10 @@ public class PageRenderer {
         TextField name = new TextField();
         name.setPromptText(Localization.text("Tên chương trình"));
         ComboBox<String> status = new ComboBox<>();
-        status.getItems().addAll(
-                Localization.text("Tất cả trạng thái"),
-                Localization.text("Đang áp dụng"),
-                Localization.text("Đã vô hiệu hóa"));
+        status.getItems().add(Localization.text("Tất cả trạng thái"));
+        for (PromotionStatus state : PromotionStatus.values()) {
+            status.getItems().add(Localization.text(state.label()));
+        }
         status.getSelectionModel().selectFirst();
         DatePicker accrualStartFrom = new DatePicker();
         accrualStartFrom.setPromptText(Localization.text("Ngày bắt đầu từ"));
@@ -2273,23 +2441,24 @@ public class PageRenderer {
         String query = normalize(search.getText());
         String code = normalize(filters.code().getText());
         String name = normalize(filters.name().getText());
-        String status = filters.status().getSelectionModel().getSelectedIndex() == 1
-                ? "ACTIVE"
-                : filters.status().getSelectionModel().getSelectedIndex() == 2 ? "INACTIVE" : "";
+        int statusIndex = filters.status().getSelectionModel().getSelectedIndex();
+        PromotionStatus status = statusIndex > 0 ? PromotionStatus.values()[statusIndex - 1] : null;
         LocalDate accrualStartFrom = filters.accrualStartFrom().getValue();
         LocalDate redemptionEndTo = filters.redemptionEndTo().getValue();
         rows.setPredicate(row -> {
             List<String> values = row.values();
-            String searchable = values.stream()
+            PromotionStatus current = PromotionStatus.at(row, VietnamDate.today());
+            String searchable = values.subList(0, 9).stream()
                     .map(Localization::text)
-                    .map(value -> value.toLowerCase(Locale.ROOT))
-                    .reduce("", (left, right) -> left + " " + right);
+                    .map(PageRenderer::normalize)
+                    .collect(java.util.stream.Collectors.joining(" "))
+                    + " " + normalize(Localization.text(current.label()));
             boolean searchMatches = query.isBlank() || searchable.contains(query);
             boolean codeMatches = code.isBlank()
                     || values.get(0).toLowerCase(Locale.ROOT).contains(code);
             boolean nameMatches = name.isBlank()
                     || values.get(1).toLowerCase(Locale.ROOT).contains(name);
-            boolean statusMatches = status.isBlank() || values.get(9).equalsIgnoreCase(status);
+            boolean statusMatches = status == null || current == status;
             boolean startMatches = accrualStartFrom == null
                     || !LocalDate.parse(values.get(3)).isBefore(accrualStartFrom);
             boolean endMatches = redemptionEndTo == null
@@ -2327,14 +2496,13 @@ public class PageRenderer {
         return information;
     }
 
-    private String formatPromotionColumn(int columnIndex, String value) {
+    private String formatPromotionColumn(ModuleRow row, int columnIndex) {
+        String value = row.values().get(columnIndex);
         return switch (columnIndex) {
             case 2 -> new BigDecimal(value).stripTrailingZeros().toPlainString() + "%";
             case 7 -> formatPromotionMoney(new BigDecimal(value), true);
             case 8 -> formatPromotionTiers(value);
-            case 9 -> "ACTIVE".equalsIgnoreCase(value)
-                    ? Localization.text("Đang áp dụng")
-                    : Localization.text("Đã vô hiệu hóa");
+            case 9 -> Localization.text(PromotionStatus.at(row, VietnamDate.today()).label());
             default -> value;
         };
     }
@@ -2378,7 +2546,7 @@ public class PageRenderer {
             column.setCellValueFactory(cell -> {
                 String value = cell.getValue().values().get(columnIndex);
                 if ("UC-18".equals(module.id())) {
-                    value = formatPromotionColumn(columnIndex, value);
+                    value = formatPromotionColumn(cell.getValue(), columnIndex);
                 }
                 if ("UC-16".equals(module.id()) && columnIndex == 6) {
                     value = customerStatusLabel(value);
@@ -2458,7 +2626,6 @@ public class PageRenderer {
 
     private double reportColumnWidth(String moduleId, int columnIndex) {
         double[] widths = switch (moduleId) {
-            case "UC-10" -> new double[] {100, 160, 220, 100, 210};
             case "UC-11" -> new double[] {105, 180, 125, 100, 200};
             default -> new double[0];
         };
@@ -2476,7 +2643,12 @@ public class PageRenderer {
         return summary;
     }
 
-    private Node createReportCharts(ModuleDefinition module, FeatureModuleService featureService) {
+    private FlowPane createReportCharts(ModuleDefinition module, FeatureModuleService featureService) {
+        return createReportCharts(module, featureService, null);
+    }
+
+    private FlowPane createReportCharts(
+            ModuleDefinition module, FeatureModuleService featureService, List<ModuleRow> coverageRows) {
         FlowPane charts = new FlowPane(16, 16);
         charts.getStyleClass().add("report-chart-row");
         switch (module.id()) {
@@ -2510,25 +2682,13 @@ public class PageRenderer {
                         "Trạng thái", "Đúng giờ", attendance.size() - lateCount,
                         "Đi trễ", lateCount)));
             }
-            case "UC-10" -> {
-                TrendChartData data = createTrendChartData(featureService.findAll(module), 0, 1);
-                charts.getChildren().add(chartCard("Biểu đồ cột: Số mặt hàng theo quý và ngành hàng",
-                        barChart("Quý", "Số mặt hàng", data.periods(), data.series())));
-                charts.getChildren().add(chartCard("Biểu đồ đường: Xu hướng ngành hàng theo quý",
-                        lineChart("Quý", "Số mặt hàng", data.periods(), data.series())));
-                charts.getChildren().add(chartCard("Biểu đồ miền: Ngành hàng theo quý",
-                        areaChart("Quý", "Số mặt hàng", data.periods(), data.series())));
-                charts.getChildren().add(chartCard("Biểu đồ hình bánh: Tỷ trọng ngành hàng",
-                        pieChart("Danh mục", seriesPairs(data.dimensions(), data.latestPeriodTotals()))));
-            }
             case "UC-11" -> {
-                TrendChartData data = createTrendChartData(featureService.findAll(module), 0, 1);
-                charts.getChildren().add(chartCard("Biểu đồ cột: Số mặt hàng theo tháng và nhà cung cấp",
-                        barChart("Tháng", "Số mặt hàng", data.periods(), data.series())));
+                List<ModuleRow> rows = coverageRows == null ? featureService.findAll(module) : coverageRows;
+                TrendChartData data = createTrendChartData(rows, 0, 1);
+                charts.getChildren().add(chartCard("Biểu đồ cột: Số mặt hàng theo kỳ và nhà cung cấp",
+                        barChart("Kỳ", "Số mặt hàng", data.periods(), data.series())));
                 charts.getChildren().add(chartCard("Biểu đồ đường: Xu hướng độ phủ nhà cung cấp",
-                        lineChart("Tháng", "Số mặt hàng", data.periods(), data.series())));
-                charts.getChildren().add(chartCard("Biểu đồ miền: Cung ứng theo tháng",
-                        areaChart("Tháng", "Số mặt hàng", data.periods(), data.series())));
+                        lineChart("Kỳ", "Số mặt hàng", data.periods(), data.series())));
                 charts.getChildren().add(chartCard("Biểu đồ hình bánh: Tỷ trọng nhà cung cấp",
                         pieChart("Nhà cung cấp", seriesPairs(data.dimensions(), data.latestPeriodTotals()))));
             }
@@ -2785,36 +2945,45 @@ public class PageRenderer {
         });
     }
 
-    private void applyReportFilters(
-            FilteredList<ModuleRow> rows, TextField search, ReportFilters filters) {
-        List<String> columnQueries = filters.fields().stream()
-                .map(this::inputValue)
-                .toList();
-        rows.setPredicate(row -> matchesReportFilters(row, search.getText(), columnQueries));
+    private void applySupplierCoverageFilters(
+            ModuleDefinition module,
+            SuppliersService service,
+            RenderedTable renderedTable,
+            TextField search,
+            SupplierCoverageFilters filters,
+            FlowPane charts) {
+        LocalDate from = filters.from().getValue();
+        LocalDate to = filters.to().getValue();
+        if (from == null || to == null || filters.period().getValue() == null) {
+            showInformation(
+                    Localization.text("Bộ lọc báo cáo không hợp lệ."),
+                    Localization.text("Hãy chọn kỳ báo cáo và khoảng ngày."));
+            return;
+        }
+        if (to.isBefore(from)) {
+            showInformation(
+                    Localization.text("Bộ lọc báo cáo không hợp lệ."),
+                    Localization.text("Ngày kết thúc phải từ ngày bắt đầu trở đi."));
+            return;
+        }
+        try {
+            List<ModuleRow> rows = service.findCoverage(module, from, to, filters.period().getValue());
+            renderedTable.source().setAll(rows);
+            applySupplierCoverageSearch(renderedTable.filteredRows(), search);
+            charts.getChildren().setAll(createReportCharts(module, service, rows).getChildren());
+        } catch (IllegalArgumentException | IllegalStateException | SecurityException
+                 | DataAccessException exception) {
+            showInformation(
+                    Localization.text("Không thể tải báo cáo độ phủ nhà cung cấp."),
+                    Localization.text(exception.getMessage()));
+        }
     }
 
-    static boolean matchesReportFilters(
-            ModuleRow row, String searchQuery, List<String> columnQueries) {
-        List<String> values = row.values();
-        if (values.size() != columnQueries.size()) {
-            throw new IllegalArgumentException("Report filters must match the report column count.");
-        }
-
-        String searchableRow = values.stream()
+    private void applySupplierCoverageSearch(FilteredList<ModuleRow> rows, TextField search) {
+        String query = normalize(search.getText());
+        rows.setPredicate(row -> row.values().stream()
                 .map(value -> value + " " + Localization.text(value))
-                .reduce("", (left, right) -> left + " " + right)
-                .toLowerCase(Locale.ROOT);
-        if (!normalize(searchQuery).isBlank() && !searchableRow.contains(normalize(searchQuery))) {
-            return false;
-        }
-        for (int index = 0; index < columnQueries.size(); index++) {
-            String query = normalize(columnQueries.get(index));
-            String value = normalize(values.get(index) + " " + Localization.text(values.get(index)));
-            if (!query.isBlank() && !value.contains(query)) {
-                return false;
-            }
-        }
-        return true;
+                .anyMatch(value -> normalize(value).contains(query)));
     }
 
     private void applyStatusFilters(
@@ -2858,7 +3027,7 @@ public class PageRenderer {
         alert.setTitle(Localization.text("Hủy phiếu nhập"));
         alert.setHeaderText(receipt.values().get(0));
         alert.setContentText(Localization.text(
-                "Phiếu chưa xác nhận sẽ được chuyển sang trạng thái đã hủy và vẫn được lưu trong lịch sử. Tồn kho không thay đổi."));
+                "Phiếu nháp và các dòng hàng sẽ bị xóa vĩnh viễn. Tồn kho không thay đổi."));
         alert.getButtonTypes().setAll(ButtonType.CANCEL, ButtonType.OK);
         return alert.showAndWait().filter(ButtonType.OK::equals).isPresent();
     }
@@ -2878,7 +3047,7 @@ public class PageRenderer {
         alert.setTitle(Localization.text("Hủy phiên kiểm kê"));
         alert.setHeaderText(stocktake.values().get(0));
         alert.setContentText(Localization.text(
-                "Phiên chưa xác nhận sẽ được chuyển sang trạng thái đã hủy và vẫn được lưu trong lịch sử. Tồn kho không thay đổi."));
+                "Phiên kiểm kê nháp và các dòng kiểm kê sẽ bị xóa vĩnh viễn. Tồn kho không thay đổi."));
         alert.getButtonTypes().setAll(ButtonType.CANCEL, ButtonType.OK);
         return alert.showAndWait().filter(ButtonType.OK::equals).isPresent();
     }
@@ -2988,6 +3157,7 @@ public class PageRenderer {
         dialog.getDialogPane().setPrefWidth(1040);
 
         GridPane summary = new GridPane();
+        summary.setPadding(new Insets(8, 12, 8, 12));
         summary.setHgap(18);
         summary.setVgap(8);
         addCustomerField(summary, 0, "Ngày kiểm kê", new Label(stocktake.values().get(2)));
@@ -3003,6 +3173,7 @@ public class PageRenderer {
 
         TableView<InventoryWorkflowDAO.StocktakeDetail> table = new TableView<>();
         table.getStyleClass().add("data-table");
+        table.getStyleClass().add("stocktake-detail-table");
         table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
         table.setItems(FXCollections.observableArrayList(details.items()));
         table.setPrefHeight(Math.min(420, 90 + details.items().size() * 42));
@@ -3026,7 +3197,7 @@ public class PageRenderer {
         emptyState.getStyleClass().add("table-empty-state");
         table.setPlaceholder(emptyState);
 
-        VBox content = new VBox(12, summary, table);
+        VBox content = new VBox(18, summary, table);
         content.setPadding(new Insets(12, 0, 8, 0));
         dialog.getDialogPane().setContent(content);
         dialog.showAndWait();
@@ -3044,8 +3215,9 @@ public class PageRenderer {
         dialog.getDialogPane().setPrefWidth(720);
 
         GridPane fields = new GridPane();
+        fields.setPadding(new Insets(8, 12, 8, 12));
         fields.setHgap(16);
-        fields.setVgap(12);
+        fields.setVgap(16);
         addCustomerField(fields, 0, "Thời điểm", new Label(Localization.text(values.get(0))));
         addCustomerField(fields, 1, "Sản phẩm / lô", new Label(Localization.text(values.get(1))));
         addCustomerField(fields, 2, "Loại biến động",
@@ -3151,8 +3323,11 @@ public class PageRenderer {
         lineScroll.setPrefViewportHeight(260);
         List<ReceiptLineInput> lines = new ArrayList<>();
         Button addLine = new Button(Localization.text("Thêm mặt hàng"));
-        addLine.getStyleClass().add("button-secondary");
+        addLine.getStyleClass().add("button-primary");
+        addLine.setMinSize(144, 42);
         addLine.setOnAction(event -> addReceiptLine(lines, lineRows, products));
+        HBox lineActions = new HBox(addLine);
+        lineActions.setAlignment(Pos.CENTER_RIGHT);
         if (initialDraft == null) {
             addReceiptLine(lines, lineRows, products);
         } else {
@@ -3169,8 +3344,8 @@ public class PageRenderer {
                                 : "Chỉnh sửa phiếu chưa xác nhận; tồn kho vẫn chưa thay đổi.")),
                 new Label(Localization.text(
                         "Mỗi dòng hàng ghi nhận sản phẩm, mã lô, hạn sử dụng, vị trí lưu kho, số lượng và giá nhập.")),
-                lineScroll,
-                addLine);
+                lineActions,
+                lineScroll);
         content.setPadding(new Insets(12, 16, 12, 16));
         dialog.getDialogPane().setContent(content);
 
@@ -3676,15 +3851,19 @@ public class PageRenderer {
             ModuleDefinition module,
             FeatureModuleService featureService,
             ModuleRow existingRow) {
+        return editRow(module, featureService, existingRow, null);
+    }
+
+    private java.util.Optional<List<String>> editRow(
+            ModuleDefinition module,
+            FeatureModuleService featureService,
+            ModuleRow existingRow,
+            String currentEmployeeName) {
         if ("UC-01".equals(module.id())) {
             return createEmployeeAccountDialog(module, existingRow);
         }
         if ("UC-13".equals(module.id())) {
             return createLocationDialog(existingRow);
-        }
-        if ("UC-18".equals(module.id())) {
-            return createPromotionDialog(
-                    module, (PromotionsLoyaltyService) featureService, existingRow);
         }
         if ("UC-08".equals(module.id())) {
             return createProductDialog(module, existingRow);
@@ -3703,7 +3882,6 @@ public class PageRenderer {
         fields.setVgap(12);
         fields.setPadding(new Insets(12, 0, 8, 0));
         List<Node> inputs = new ArrayList<>();
-        List<java.util.function.Supplier<String>> valueReaders = new ArrayList<>();
         List<String> fieldLabels = module.formFields();
         for (int index = 0; index < fieldLabels.size(); index++) {
             Node input;
@@ -3712,8 +3890,6 @@ public class PageRenderer {
                     || ("UC-03".equals(module.id()) && index == 0))) {
                 DatePicker dateInput = schedulingDatePicker(VietnamDate.today());
                 input = dateInput;
-                valueReaders.add(() -> dateInput.getValue() == null
-                        ? "" : dateInput.getValue().toString());
             } else if ("UC-03".equals(module.id()) && index == 3) {
                 ComboBox<String> statusInput = new ComboBox<>();
                 statusInput.getItems().setAll("PLANNED", "CONFIRMED", "COMPLETED", "CANCELLED");
@@ -3721,7 +3897,6 @@ public class PageRenderer {
                 statusInput.getStyleClass().add("text-input");
                 statusInput.setMaxWidth(Double.MAX_VALUE);
                 input = statusInput;
-                valueReaders.add(statusInput::getValue);
             } else if ("UC-09".equals(module.id()) && index == 5) {
                 ComboBox<String> status = new ComboBox<>(FXCollections.observableArrayList(
                         Localization.text("Đang hoạt động"), Localization.text("Ngừng hoạt động")));
@@ -3729,8 +3904,13 @@ public class PageRenderer {
                 status.getSelectionModel().select(existingRow != null
                         && "INACTIVE".equalsIgnoreCase(existingRow.values().get(index)) ? 1 : 0);
                 input = status;
-                valueReaders.add(() -> status.getSelectionModel().getSelectedIndex() == 0
-                        ? "ACTIVE" : "INACTIVE");
+            } else if ("UC-07".equals(module.id()) && index == 2) {
+                ComboBox<String> status = new ComboBox<>(FXCollections.observableArrayList(
+                        Localization.text("Đang hoạt động"), Localization.text("Ngừng hoạt động")));
+                status.setMaxWidth(Double.MAX_VALUE);
+                status.getSelectionModel().select(existingRow != null
+                        && !isActiveOption(existingRow.values().get(index)) ? 1 : 0);
+                input = status;
             } else {
                 TextField textField = new TextField();
                 textField.setPromptText(fieldLabels.get(index));
@@ -3741,13 +3921,17 @@ public class PageRenderer {
                         value = formatAttendanceInput(value);
                     }
                     textField.setText(value);
+                } else if ("UC-04".equals(module.id()) && index == 0
+                        && currentEmployeeName != null) {
+                    textField.setText(currentEmployeeName);
                 }
                 input = textField;
-                valueReaders.add(() -> textField.getText().trim());
             }
             if (("UC-03".equals(module.id()) && index == 3)
                     || ("UC-02".equals(module.id()) && index == 0)
-                    || ("UC-04".equals(module.id()) && existingRow != null && index < 2)) {
+                    || ("UC-04".equals(module.id())
+                    && (existingRow != null && index < 2
+                    || currentEmployeeName != null && index == 0))) {
                 input.setDisable(true);
             }
             Label label = new Label(fieldLabels.get(index));
@@ -3761,16 +3945,110 @@ public class PageRenderer {
                 "Dữ liệu nghiệp vụ được lưu trong MySQL; kết quả báo cáo được tính lại khi mở."));
         note.setWrapText(true);
         note.getStyleClass().add("helper-text");
-        VBox content = new VBox(12, fields, note);
+        Label validationMessage = new Label();
+        validationMessage.getStyleClass().add("form-error");
+        validationMessage.setTextFill(javafx.scene.paint.Color.web("#B91C1C"));
+        validationMessage.setWrapText(true);
+        boolean reserveValidationSpace = "UC-07".equals(module.id()) || "UC-09".equals(module.id());
+        if (reserveValidationSpace) {
+            validationMessage.setMinHeight(48);
+            validationMessage.setPrefHeight(48);
+            validationMessage.setMaxHeight(48);
+        } else {
+            validationMessage.setManaged(false);
+        }
+        validationMessage.setVisible(false);
+        VBox content = new VBox(12, fields, note, validationMessage);
         dialog.getDialogPane().setContent(content);
         dialog.getDialogPane().setPrefWidth(620);
         dialog.setResultConverter(button -> button == ButtonType.OK ? ButtonType.OK : null);
+        Button okButton = (Button) dialog.getDialogPane().lookupButton(ButtonType.OK);
+        okButton.addEventFilter(ActionEvent.ACTION, event -> {
+            try {
+                String validationError = validateCatalogForm(
+                        module, featureService, existingRow, formValues(module.id(), inputs));
+                if (validationError != null) {
+                    validationMessage.setText(Localization.text(validationError));
+                    if (!reserveValidationSpace) {
+                        validationMessage.setManaged(true);
+                    }
+                    validationMessage.setVisible(true);
+                    event.consume();
+                }
+            } catch (IllegalArgumentException | IllegalStateException | SecurityException
+                     | DataAccessException exception) {
+                validationMessage.setText(Localization.text(exception.getMessage()));
+                if (!reserveValidationSpace) {
+                    validationMessage.setManaged(true);
+                }
+                validationMessage.setVisible(true);
+                event.consume();
+            }
+        });
         return dialog.showAndWait()
                 .filter(ButtonType.OK::equals)
-                .map(ignored -> IntStream.range(0, valueReaders.size())
-                        .mapToObj(index -> valueReaders.get(index).get())
-                        .toList())
+                .map(ignored -> formValues(module.id(), inputs))
                 .map(values -> preserveUnchangedValues(existingRow, values));
+    }
+
+    private List<String> formValues(String moduleId, List<Node> inputs) {
+        return inputs.stream()
+                .map(input -> {
+                    if (input instanceof DatePicker datePicker) {
+                        return datePicker.getValue() == null ? "" : datePicker.getValue().toString();
+                    }
+                    if (input instanceof ComboBox<?> comboBox) {
+                        if ("UC-07".equals(moduleId) || "UC-09".equals(moduleId)) {
+                            return comboBox.getSelectionModel().getSelectedIndex() == 0
+                                    ? "ACTIVE" : "INACTIVE";
+                        }
+                        Object value = comboBox.getValue();
+                        return value == null ? "" : value.toString();
+                    }
+                    return ((TextField) input).getText().trim();
+                })
+                .toList();
+    }
+
+    private String validateCatalogForm(
+            ModuleDefinition module,
+            FeatureModuleService featureService,
+            ModuleRow existingRow,
+            List<String> values) {
+        if ("UC-07".equals(module.id())) {
+            String categoryName = values.get(0).trim();
+            if (categoryName.isBlank()) {
+                return "Tên danh mục không được để trống.";
+            }
+            if (categoryName.length() > 100 || values.get(1).length() > 255) {
+                return "Tên danh mục hoặc mô tả vượt quá độ dài cho phép.";
+            }
+            boolean duplicate = ((ProductCategoriesService) featureService)
+                    .nameExists(categoryName, existingRow == null ? null : existingRow.id());
+            return duplicate ? "Tên danh mục này đã tồn tại." : null;
+        }
+        if ("UC-09".equals(module.id())) {
+            if (values.get(0).isBlank() || values.get(1).isBlank()) {
+                return "Mã nhà cung cấp và tên nhà cung cấp là bắt buộc.";
+            }
+            if (values.get(0).length() > 20 || values.get(1).length() > 150
+                    || values.get(2).length() > 20 || values.get(3).length() > 120
+                    || values.get(4).length() > 255) {
+                return "Thông tin nhà cung cấp vượt quá độ dài cho phép.";
+            }
+            if (!values.get(3).isBlank()
+                    && !values.get(3).matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+")) {
+                return "Email nhà cung cấp không hợp lệ.";
+            }
+            UUID existingId = existingRow == null ? null : existingRow.id();
+            boolean duplicateCode = featureService.findAll(module).stream()
+                    .anyMatch(row -> !row.id().equals(existingId)
+                            && row.values().get(0).trim().equalsIgnoreCase(values.get(0)));
+            if (duplicateCode) {
+                return "Mã nhà cung cấp này đã tồn tại.";
+            }
+        }
+        return null;
     }
 
     private DatePicker schedulingDatePicker(LocalDate initialDate) {
@@ -3926,22 +4204,107 @@ public class PageRenderer {
         dialog.initModality(Modality.APPLICATION_MODAL);
         dialog.getDialogPane().getButtonTypes().addAll(ButtonType.CANCEL, ButtonType.OK);
         dialog.getDialogPane().getStyleClass().add("form-dialog");
-        dialog.getDialogPane().setContent(fields);
+        Label validationMessage = new Label();
+        validationMessage.getStyleClass().add("form-error");
+        validationMessage.setTextFill(javafx.scene.paint.Color.web("#B91C1C"));
+        validationMessage.setWrapText(true);
+        validationMessage.setManaged(false);
+        validationMessage.setVisible(false);
+        ScrollPane formScroll = new ScrollPane(new VBox(10, fields, validationMessage));
+        formScroll.setFitToWidth(true);
+        formScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        formScroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
+        formScroll.setPrefViewportHeight(470);
+        formScroll.setMinHeight(0);
+        dialog.getDialogPane().setContent(formScroll);
         dialog.getDialogPane().setPrefWidth(680);
+        dialog.getDialogPane().setPrefHeight(570);
         dialog.setResultConverter(button -> button == ButtonType.OK ? ButtonType.OK : null);
+        Button okButton = (Button) dialog.getDialogPane().lookupButton(ButtonType.OK);
+        okButton.addEventFilter(ActionEvent.ACTION, event -> {
+            try {
+                List<String> values = productFormValues(
+                        code, name, category, dosageForm, unit, price, prescription, status,
+                        selectedSuppliers, minimumAge);
+                String validationError = validateProductForm(module, existingRow, values);
+                if (validationError != null) {
+                    validationMessage.setText(Localization.text(validationError));
+                    validationMessage.setManaged(true);
+                    validationMessage.setVisible(true);
+                    javafx.application.Platform.runLater(
+                            () -> formScroll.setVvalue(formScroll.getVmax()));
+                    event.consume();
+                }
+            } catch (IllegalArgumentException | IllegalStateException | SecurityException
+                     | DataAccessException exception) {
+                validationMessage.setText(Localization.text(exception.getMessage()));
+                validationMessage.setManaged(true);
+                validationMessage.setVisible(true);
+                javafx.application.Platform.runLater(
+                        () -> formScroll.setVvalue(formScroll.getVmax()));
+                event.consume();
+            }
+        });
         return dialog.showAndWait()
                 .filter(ButtonType.OK::equals)
-                .map(ignored -> List.of(
-                        code.getText().trim(),
-                        name.getText().trim(),
-                        category.getValue() == null ? "" : category.getValue(),
-                        dosageForm.getText().trim(),
-                        unit.getText().trim(),
-                        price.getText().trim(),
-                        prescription.getSelectionModel().getSelectedIndex() == 0 ? "Yes" : "No",
-                        status.getSelectionModel().getSelectedIndex() == 0 ? "ACTIVE" : "INACTIVE",
-                        String.join(", ", selectedSuppliers),
-                        minimumAge.getText().trim()));
+                .map(ignored -> productFormValues(
+                        code, name, category, dosageForm, unit, price, prescription, status,
+                        selectedSuppliers, minimumAge));
+    }
+
+    private List<String> productFormValues(
+            TextField code,
+            TextField name,
+            ComboBox<String> category,
+            TextField dosageForm,
+            TextField unit,
+            TextField price,
+            ComboBox<String> prescription,
+            ComboBox<String> status,
+            List<String> selectedSuppliers,
+            TextField minimumAge) {
+        return List.of(
+                code.getText().trim(),
+                name.getText().trim(),
+                category.getValue() == null ? "" : category.getValue(),
+                dosageForm.getText().trim(),
+                unit.getText().trim(),
+                price.getText().trim(),
+                prescription.getSelectionModel().getSelectedIndex() == 0 ? "Yes" : "No",
+                status.getSelectionModel().getSelectedIndex() == 0 ? "ACTIVE" : "INACTIVE",
+                String.join(", ", selectedSuppliers),
+                minimumAge.getText().trim());
+    }
+
+    private String validateProductForm(
+            ModuleDefinition module, ModuleRow existingRow, List<String> values) {
+        if (values.get(0).isBlank() || values.get(1).isBlank()
+                || values.get(2).isBlank() || values.get(4).isBlank()) {
+            return "Mã sản phẩm, tên sản phẩm, danh mục và đơn vị tính là bắt buộc.";
+        }
+        if (values.get(0).length() > 30 || values.get(1).length() > 180
+                || values.get(3).length() > 80 || values.get(4).length() > 30) {
+            return "Mã, tên, dạng bào chế hoặc đơn vị sản phẩm vượt quá độ dài cho phép.";
+        }
+        try {
+            RelationalFeatureModuleDAO.parseUnitPrice(values.get(5));
+        } catch (IllegalArgumentException exception) {
+            return exception.getMessage();
+        }
+        try {
+            int minimumAge = values.get(9).isBlank() ? 0 : Integer.parseInt(values.get(9));
+            if (minimumAge < 0 || minimumAge > 120) {
+                return "Tuổi tối thiểu phải là số nguyên từ 0 đến 120.";
+            }
+        } catch (NumberFormatException exception) {
+            return "Tuổi tối thiểu phải là số nguyên từ 0 đến 120.";
+        }
+
+        UUID existingId = existingRow == null ? null : existingRow.id();
+        boolean duplicateCode = featureServices.forModule(module).findAll(module).stream()
+                .anyMatch(row -> !row.id().equals(existingId)
+                        && row.values().get(0).trim().equalsIgnoreCase(values.get(0)));
+        return duplicateCode ? "Mã sản phẩm này đã tồn tại." : null;
     }
 
     private TextField productTextField(
@@ -3984,7 +4347,7 @@ public class PageRenderer {
         TextField name = customerTextField(oldValues, 1);
         TextField phone = customerTextField(oldValues, 2);
         TextField email = customerTextField(oldValues, 3);
-        TextField dateOfBirth = customerBirthDateField(oldValues, 8);
+        CustomerBirthDateFields dateOfBirth = customerBirthDateFields(oldValues, 8);
         TextArea allergies = new TextArea(oldValues.isEmpty() ? "" : oldValues.get(4));
         allergies.setPromptText(Localization.text("Mỗi dòng: một chất dị ứng"));
         allergies.setPrefRowCount(4);
@@ -4005,34 +4368,31 @@ public class PageRenderer {
         fields.setHgap(16);
         fields.setVgap(12);
         fields.setPadding(new Insets(12, 0, 8, 0));
-        addCustomerField(fields, 0, "Họ và tên", name);
-        addCustomerField(fields, 1, "Điện thoại", phone);
-        addCustomerField(fields, 2, "Email", email);
-        addCustomerField(fields, 3, "Ngày sinh", dateOfBirth);
-        addCustomerField(fields, 4, "Chất dị ứng", allergies);
-        addCustomerField(fields, 5, "Trạng thái", new VBox(8, blocked, archived));
-        addCustomerField(fields, 6, "Lý do hạn chế", reason);
+        addCustomerProfileFields(fields, name, phone, email, dateOfBirth);
+        addCustomerField(fields, 3, "Chất dị ứng", allergies);
+        addCustomerField(fields, 4, "Trạng thái", new VBox(8, blocked, archived));
+        addCustomerField(fields, 5, formFieldLabel(Localization.text("Lý do hạn chế"), reason,
+                blocked.selectedProperty().and(reason.disabledProperty().not())), reason);
         if (!oldValues.isEmpty()) {
             String points = NumberFormat.getIntegerInstance(Localization.isEnglish()
                             ? Locale.US : Locale.forLanguageTag("vi-VN"))
                     .format(Long.parseLong(oldValues.get(5)));
             Label loyaltyPoints = new Label(Localization.text("Điểm hiện có: ") + points);
             loyaltyPoints.getStyleClass().add("helper-text");
-            addCustomerField(fields, 7, "Điểm", loyaltyPoints);
+            addCustomerField(fields, 6, "Điểm", loyaltyPoints);
         }
 
-        Label validationMessage = new Label();
-        validationMessage.getStyleClass().add("form-error");
-        validationMessage.setWrapText(true);
-        VBox content = new VBox(12, fields, new Label(Localization.text(
-                "Mỗi chất dị ứng nhập trên một dòng.")), validationMessage);
-        content.getChildren().get(1).getStyleClass().add("helper-text");
+        Label validationMessage = dialogErrorLabel();
+        Label note = new Label(Localization.text("Mỗi chất dị ứng nhập trên một dòng."));
+        note.getStyleClass().add("helper-text");
+        VBox content = new VBox(12, validationMessage, fields, note);
         dialog.getDialogPane().setContent(content);
         dialog.getDialogPane().setPrefWidth(680);
 
         javafx.scene.Node okButton = dialog.getDialogPane().lookupButton(ButtonType.OK);
         okButton.addEventFilter(ActionEvent.ACTION, event -> {
-            String validationError = validateCustomerForm(name, phone, email, dateOfBirth, blocked, reason);
+            String validationError = validateCustomerForm(
+                    name, phone, email, dateOfBirth, blocked.isSelected(), reason.getText());
             if (!validationError.isEmpty()) {
                 validationMessage.setText(Localization.text(validationError));
                 event.consume();
@@ -4054,7 +4414,7 @@ public class PageRenderer {
                             oldValues.isEmpty() ? "0" : oldValues.get(5),
                             status,
                             reason.getText().trim(),
-                            dateOfBirth.getText().strip());
+                            dateOfBirth.value());
                 });
     }
 
@@ -4084,10 +4444,10 @@ public class PageRenderer {
             } catch (IllegalArgumentException | IllegalStateException
                      | java.util.NoSuchElementException
                      | vn.ninhkieupharma.pharmacy.common.dao.DataAccessException exception) {
-                showInformation(Localization.text("Không thể cập nhật dữ liệu"), Localization.text(exception.getMessage()));
+                showSalesError(Localization.text("Không thể cập nhật dữ liệu"), Localization.text(exception.getMessage()));
                 draft = new ModuleRow(selectedRow == null ? UUID.randomUUID() : selectedRow.id(), values);
             } catch (UnsupportedOperationException exception) {
-                showInformation(Localization.text("Thao tác chưa hỗ trợ"), Localization.text(exception.getMessage()));
+                showSalesError(Localization.text("Thao tác chưa hỗ trợ"), Localization.text(exception.getMessage()));
                 draft = new ModuleRow(selectedRow == null ? UUID.randomUUID() : selectedRow.id(), values);
             }
         }
@@ -4100,23 +4460,115 @@ public class PageRenderer {
         return field;
     }
 
-    private TextField customerBirthDateField(List<String> values, int index) {
-        TextField field = customerTextField(values, index);
-        field.setPromptText(Localization.text("YYYY, YYYY-MM hoặc YYYY-MM-DD"));
+    private record CustomerBirthDateFields(HBox container, TextField day, TextField month, TextField year) {
+        String value() {
+            String dayText = day.getText().strip();
+            String monthText = month.getText().strip();
+            String yearText = year.getText().strip();
+            if (yearText.isEmpty()) {
+                if (!dayText.isEmpty() || !monthText.isEmpty()) {
+                    throw new IllegalArgumentException("Cần nhập năm sinh khi đã nhập ngày hoặc tháng.");
+                }
+                return "";
+            }
+            if (!dayText.isEmpty() && monthText.isEmpty()) {
+                throw new IllegalArgumentException("Cần nhập tháng sinh khi đã nhập ngày.");
+            }
+
+            String invalidDate = "Ngày sinh phải hợp lệ và không ở tương lai.";
+            if (!yearText.matches("[0-9]{4}") || !monthText.matches("[0-9]{0,2}")
+                    || !dayText.matches("[0-9]{0,2}")) {
+                throw new IllegalArgumentException(invalidDate);
+            }
+            String value = yearText;
+            if (!monthText.isEmpty()) {
+                value += "-" + (monthText.length() == 1 ? "0" : "") + monthText;
+            }
+            if (!dayText.isEmpty()) {
+                value += "-" + (dayText.length() == 1 ? "0" : "") + dayText;
+            }
+            try {
+                return CustomerBirthDate.parse(value).format();
+            } catch (IllegalArgumentException exception) {
+                throw new IllegalArgumentException(invalidDate, exception);
+            }
+        }
+    }
+
+    private CustomerBirthDateFields customerBirthDateFields(List<String> values, int index) {
+        String birthDate = values.size() > index ? values.get(index) : "";
+        List<String> parts = List.of(birthDate.split("-", -1));
+        TextField day = customerBirthDatePart(parts, 2, "customer-birth-day");
+        TextField month = customerBirthDatePart(parts, 1, "customer-birth-month");
+        TextField year = customerBirthDatePart(parts, 0, "customer-birth-year");
+        var dayEntered = Bindings.createBooleanBinding(() -> !day.getText().isBlank(), day.textProperty());
+        var monthEntered = Bindings.createBooleanBinding(() -> !month.getText().isBlank(), month.textProperty());
+        HBox inputs = new HBox(10,
+                customerLabeledInput(Localization.isEnglish() ? "Day" : "Ngày", day, null),
+                customerLabeledInput(Localization.text("Tháng"), month, dayEntered),
+                customerLabeledInput(Localization.text("Năm"), year, dayEntered.or(monthEntered)));
+        return new CustomerBirthDateFields(inputs, day, month, year);
+    }
+
+    private TextField customerBirthDatePart(List<String> parts, int index, String id) {
+        TextField field = customerTextField(parts, index);
+        field.setId(id);
+        field.setPrefColumnCount(5);
         return field;
+    }
+
+    private void addCustomerProfileFields(GridPane fields, TextField name, TextField phone, TextField email,
+                                          CustomerBirthDateFields dateOfBirth) {
+        addCustomerField(fields, 0, formFieldLabel(Localization.text("Họ và tên"), name, REQUIRED), name);
+
+        VBox phoneInput = customerLabeledInput(Localization.text("Điện thoại"), phone, null);
+        VBox emailInput = customerLabeledInput(Localization.text("Email"), email, null);
+        HBox.setHgrow(phoneInput, Priority.ALWAYS);
+        HBox.setHgrow(emailInput, Priority.ALWAYS);
+        HBox contacts = new HBox(10, phoneInput, emailInput);
+        addCustomerField(fields, 1,
+                formFieldLabel(Localization.text("Điện thoại hoặc email"), phone, REQUIRED), contacts);
+        addCustomerField(fields, 2, "Ngày sinh", dateOfBirth.container());
+    }
+
+    private VBox customerLabeledInput(String labelText, TextField input, ObservableBooleanValue required) {
+        return new VBox(4, formFieldLabel(labelText, input, required), input);
+    }
+
+    static Node formFieldLabel(String labelText, Node input, ObservableBooleanValue required) {
+        Label label = new Label(labelText);
+        label.getStyleClass().add("field-label");
+        label.setLabelFor(input);
+        return required == null ? label : withRequiredMarker(label, required);
+    }
+
+    static HBox withRequiredMarker(Label label, ObservableBooleanValue required) {
+        Label marker = new Label("*");
+        marker.setAccessibleText(Localization.text("Bắt buộc"));
+        marker.getStyleClass().add("required-marker");
+        marker.getStylesheets().add(appStylesheet());
+        marker.visibleProperty().bind(required);
+        marker.managedProperty().bind(marker.visibleProperty());
+        HBox heading = new HBox(4, label, marker);
+        heading.setAlignment(Pos.BASELINE_LEFT);
+        return heading;
     }
 
     private void addCustomerField(GridPane fields, int row, String labelText, Node input) {
         Label label = new Label(Localization.text(labelText));
         label.getStyleClass().add("field-label");
+        addCustomerField(fields, row, label, input);
+    }
+
+    private void addCustomerField(GridPane fields, int row, Node label, Node input) {
         fields.add(label, 0, row);
         fields.add(input, 1, row);
         GridPane.setHgrow(input, Priority.ALWAYS);
     }
 
     private String validateCustomerForm(
-            TextField name, TextField phone, TextField email, TextField dateOfBirth,
-            CheckBox blocked, TextField reason) {
+            TextField name, TextField phone, TextField email, CustomerBirthDateFields dateOfBirth,
+            boolean blocked, String reason) {
         if (name.getText().isBlank()) {
             return "Tên khách hàng là bắt buộc.";
         }
@@ -4131,11 +4583,11 @@ public class PageRenderer {
         if (normalizedPhone.isEmpty() && emailValue.isEmpty()) {
             return "Cần nhập số điện thoại hoặc email của khách hàng.";
         }
-        if (blocked.isSelected() && reason.getText().isBlank()) {
+        if (blocked && reason.isBlank()) {
             return "Cần nhập lý do khi hạn chế bán.";
         }
         try {
-            CustomerBirthDate.parse(dateOfBirth.getText());
+            dateOfBirth.value();
         } catch (IllegalArgumentException exception) {
             return exception.getMessage();
         }
@@ -4167,7 +4619,7 @@ public class PageRenderer {
             purchases = customerService.findPurchaseHistory(customer.id());
             loyalty = customerService.findLoyaltyHistory(customer.id());
         } catch (vn.ninhkieupharma.pharmacy.common.dao.DataAccessException | UnsupportedOperationException exception) {
-            showInformation(Localization.text("Không thể tải lịch sử khách hàng"),
+            showSalesError(Localization.text("Không thể tải lịch sử khách hàng"),
                     Localization.text(exception.getMessage()));
             return;
         }
@@ -4240,11 +4692,40 @@ public class PageRenderer {
     private record TierInput(TextField threshold, TextField rate) {
     }
 
+    private void showPromotionDetails(ModuleDefinition module, ModuleRow row) {
+        Dialog<ButtonType> dialog = new Dialog<>();
+        dialog.setTitle(Localization.text("Xem chi tiết"));
+        dialog.setHeaderText(row.values().get(0) + " · " + row.values().get(1));
+        dialog.initModality(Modality.APPLICATION_MODAL);
+        dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
+        localizeSalesDialogButtons(dialog);
+        dialog.getDialogPane().getStyleClass().add("form-dialog");
+
+        GridPane fields = new GridPane();
+        fields.setHgap(16);
+        fields.setVgap(10);
+        fields.setPadding(new Insets(10));
+        for (int index = 0; index < module.columns().size(); index++) {
+            Label title = new Label(Localization.text(module.columns().get(index)));
+            title.getStyleClass().add("field-label");
+            Label value = new Label(formatPromotionColumn(row, index));
+            value.setWrapText(true);
+            fields.addRow(index, title, value);
+            GridPane.setHgrow(value, Priority.ALWAYS);
+        }
+        ScrollPane scroll = new ScrollPane(fields);
+        scroll.setFitToWidth(true);
+        scroll.getStyleClass().add("edge-to-edge");
+        dialog.getDialogPane().setContent(scroll);
+        dialog.getDialogPane().setPrefWidth(640);
+        dialog.showAndWait();
+    }
+
     private java.util.Optional<List<String>> createPromotionDialog(
             ModuleDefinition module, PromotionsLoyaltyService service, ModuleRow existingRow) {
         SalesMoney money = SalesMoney.capture(exchangeRateService);
         if (!money.available()) {
-            showInformation(
+            showSalesError(
                     Localization.text("Tỷ giá USD/VNĐ"),
                     Localization.text("Tỷ giá chưa sẵn sàng"));
             return java.util.Optional.empty();
@@ -4261,7 +4742,7 @@ public class PageRenderer {
         dialog.getDialogPane().getStyleClass().add("form-dialog");
 
         List<String> oldValues = existingRow == null ? List.of() : existingRow.values();
-        LocalDate today = LocalDate.now();
+        LocalDate today = VietnamDate.today();
         TextField code = promotionTextField(oldValues, 0, "KM" + today.toString().replace("-", ""));
         TextField name = promotionTextField(oldValues, 1, "");
         TextField discount = promotionTextField(oldValues, 2, "0");
@@ -4272,11 +4753,7 @@ public class PageRenderer {
         DatePicker redemptionStart = promotionDatePicker(oldValues, 4, today);
         DatePicker accrualEnd = promotionDatePicker(oldValues, 5, today);
         DatePicker redemptionEnd = promotionDatePicker(oldValues, 6, today);
-        ComboBox<String> status = new ComboBox<>();
-        status.getItems().addAll(
-                Localization.text("Đang áp dụng"), Localization.text("Đã vô hiệu hóa"));
-        status.getSelectionModel().select(
-                oldValues.isEmpty() || "ACTIVE".equalsIgnoreCase(oldValues.get(9)) ? 0 : 1);
+        Label status = new Label(Localization.text(PromotionStatus.PENDING.label()));
 
         GridPane fields = new GridPane();
         fields.setHgap(16);
@@ -4291,7 +4768,7 @@ public class PageRenderer {
         addPromotionField(fields, 6, "Kết thúc đổi điểm", redemptionEnd);
         addPromotionField(fields, 7, Localization.text("Giá trị quy đổi mỗi điểm")
                 + " (" + money.currency() + ")", redemptionValue);
-        addPromotionField(fields, 8, "Trạng thái", status);
+        fields.addRow(8, formFieldLabel(Localization.text("Trạng thái"), status, null), status);
 
         VBox tierInputs = new VBox(8);
         List<TierInput> tiers = new ArrayList<>();
@@ -4306,8 +4783,7 @@ public class PageRenderer {
         Button addTier = new Button(Localization.text("Thêm bậc"));
         addTier.getStyleClass().add("button-secondary");
         addTier.setOnAction(event -> addTierInput(tierInputs, tiers, null, "", money));
-        Label tierLabel = new Label(Localization.text("Bậc tích điểm"));
-        tierLabel.getStyleClass().add("field-label");
+        Node tierLabel = formFieldLabel(Localization.text("Bậc tích điểm"), addTier, REQUIRED);
         VBox tierSection = new VBox(8, tierLabel, tierInputs, addTier);
         Label note = new Label(Localization.text(
                 "Bậc có dạng: ngưỡng hóa đơn → phần trăm điểm. Điểm = hóa đơn cuối × phần trăm, làm tròn xuống.")
@@ -4319,8 +4795,10 @@ public class PageRenderer {
         ScrollPane scrollPane = new ScrollPane(content);
         scrollPane.setFitToWidth(true);
         scrollPane.setPrefViewportHeight(560);
-        scrollPane.getStyleClass().add("page-scroll");
-        dialog.getDialogPane().setContent(scrollPane);
+        scrollPane.getStyleClass().add("edge-to-edge");
+        Label validationMessage = dialogErrorLabel();
+        dialog.getDialogPane().setContent(new VBox(8, validationMessage, scrollPane));
+        VBox.setVgrow(scrollPane, Priority.ALWAYS);
         dialog.getDialogPane().setPrefWidth(720);
         dialog.getDialogPane().setPrefHeight(680);
         dialog.setResultConverter(button -> button == ButtonType.OK ? ButtonType.OK : null);
@@ -4330,21 +4808,19 @@ public class PageRenderer {
             try {
                 List<String> values = promotionValues(
                         code, name, discount, accrualStart, redemptionStart,
-                        accrualEnd, redemptionEnd, redemptionValue, tiers, status, money);
+                        accrualEnd, redemptionEnd, redemptionValue, tiers, money);
                 boolean validateStart = existingRow == null
                         || !existingRow.values().get(3).equals(values.get(3));
                 service.validateConfiguration(module, values, validateStart, existingRow);
-            } catch (IllegalArgumentException exception) {
+            } catch (IllegalArgumentException | DataAccessException exception) {
                 event.consume();
-                showInformation(
-                        Localization.text("Không thể cập nhật dữ liệu"),
-                        Localization.text(exception.getMessage()));
+                validationMessage.setText(Localization.text(exception.getMessage()));
             }
         });
         return dialog.showAndWait().filter(ButtonType.OK::equals)
                 .map(ignored -> promotionValues(
                         code, name, discount, accrualStart, redemptionStart,
-                        accrualEnd, redemptionEnd, redemptionValue, tiers, status, money));
+                        accrualEnd, redemptionEnd, redemptionValue, tiers, money));
     }
 
     private TextField promotionTextField(List<String> values, int index, String defaultValue) {
@@ -4361,30 +4837,32 @@ public class PageRenderer {
     }
 
     private void addPromotionField(GridPane grid, int row, String labelText, Node input) {
-        Label label = new Label(Localization.text(labelText));
-        label.getStyleClass().add("field-label");
-        grid.add(label, 0, row);
+        String localizedLabel = Localization.text(labelText);
+        grid.add(formFieldLabel(localizedLabel, input, REQUIRED), 0, row);
         grid.add(input, 1, row);
         GridPane.setHgrow(input, Priority.ALWAYS);
         if (input instanceof TextField textField) {
-            textField.setPromptText(Localization.text(labelText));
+            textField.setPromptText(localizedLabel);
         }
     }
 
     private void addTierInput(
             VBox container, List<TierInput> tiers, BigDecimal thresholdVnd, String rateValue, SalesMoney money) {
+        String thresholdLabel = Localization.text("Ngưỡng hóa đơn tối thiểu") + " (" + money.currency() + ")";
+        String rateLabel = Localization.text("Tỷ lệ điểm (%)");
         TextField threshold = promotionMoneyInput(thresholdVnd, money);
-        threshold.setPromptText(Localization.text("Ngưỡng hóa đơn tối thiểu")
-                + " (" + money.currency() + ")");
+        threshold.setPromptText(thresholdLabel);
         TextField rate = new TextField(rateValue);
-        rate.setPromptText(Localization.text("Tỷ lệ điểm (%)"));
+        rate.setPromptText(rateLabel);
         rate.getStyleClass().add("text-input");
         Button remove = new Button(Localization.text("Xóa bậc"));
         remove.getStyleClass().add("button-secondary");
-        HBox row = new HBox(8, threshold, rate, remove);
-        row.setAlignment(Pos.CENTER_LEFT);
-        HBox.setHgrow(threshold, Priority.ALWAYS);
-        HBox.setHgrow(rate, Priority.ALWAYS);
+        VBox thresholdField = new VBox(4, formFieldLabel(thresholdLabel, threshold, REQUIRED), threshold);
+        VBox rateField = new VBox(4, formFieldLabel(rateLabel, rate, REQUIRED), rate);
+        HBox row = new HBox(8, thresholdField, rateField, remove);
+        row.setAlignment(Pos.BOTTOM_LEFT);
+        HBox.setHgrow(thresholdField, Priority.ALWAYS);
+        HBox.setHgrow(rateField, Priority.ALWAYS);
         TierInput tier = new TierInput(threshold, rate);
         tiers.add(tier);
         container.getChildren().add(row);
@@ -4416,7 +4894,6 @@ public class PageRenderer {
             DatePicker redemptionEnd,
             TextField redemptionValue,
             List<TierInput> tiers,
-            ComboBox<String> status,
             SalesMoney money) {
         BigDecimal redemptionVnd = promotionInputVnd(redemptionValue, 8, money);
         List<String> encodedTiers = new ArrayList<>();
@@ -4429,10 +4906,6 @@ public class PageRenderer {
         LocalDate redemptionStartDate = requireDate(redemptionStart, "Redemption start");
         LocalDate end = requireDate(accrualEnd, "Accrual end");
         LocalDate redemptionEndDate = requireDate(redemptionEnd, "Redemption end");
-        int statusIndex = status.getSelectionModel().getSelectedIndex();
-        if (statusIndex < 0) {
-            throw new IllegalArgumentException("Select a program status.");
-        }
         return List.of(
                 code.getText().trim(),
                 name.getText().trim(),
@@ -4443,7 +4916,7 @@ public class PageRenderer {
                 redemptionEndDate.toString(),
                 redemptionVnd.toPlainString(),
                 String.join(";", encodedTiers),
-                statusIndex == 0 ? "ACTIVE" : "INACTIVE");
+                PromotionStatus.PENDING.name());
     }
 
     private BigDecimal promotionInputVnd(TextField input, int scale, SalesMoney money) {
@@ -4494,7 +4967,8 @@ public class PageRenderer {
     private java.util.Optional<List<String>> createEmployeeAccountDialog(
             ModuleDefinition module, ModuleRow existingRow) {
         Dialog<ButtonType> dialog = new Dialog<>();
-        dialog.setTitle(Localization.text(module.actionLabel()));
+        dialog.setTitle(existingRow == null ? Localization.text(module.actionLabel())
+                : Localization.text("Chỉnh sửa") + " · " + module.title());
         dialog.setHeaderText(module.title());
         dialog.initModality(Modality.APPLICATION_MODAL);
         dialog.getDialogPane().getButtonTypes().addAll(ButtonType.CANCEL, ButtonType.OK);
@@ -4557,19 +5031,19 @@ public class PageRenderer {
         note.getStyleClass().add("helper-text");
         dialog.getDialogPane().setContent(new VBox(12, fields, note));
         dialog.getDialogPane().setPrefWidth(680);
+        java.util.function.Supplier<List<String>> accountValues = () -> List.of(
+                inputs.get(0).getText().trim(),
+                inputs.get(1).getText().trim(),
+                inputs.get(2).getText().trim(),
+                inputs.get(3).getText().trim(),
+                inputs.get(4).getText().trim(),
+                existingRow == null ? "STAFF" : existingRow.values().get(5),
+                password.getText());
         Button okButton = (Button) dialog.getDialogPane().lookupButton(ButtonType.OK);
-        okButton.addEventFilter(javafx.event.ActionEvent.ACTION, event -> {
-            List<String> values = List.of(
-                    inputs.get(0).getText().trim(),
-                    inputs.get(1).getText().trim(),
-                    inputs.get(2).getText().trim(),
-                    inputs.get(3).getText().trim(),
-                    inputs.get(4).getText().trim(),
-                    "STAFF",
-                    password.getText());
+        okButton.addEventFilter(ActionEvent.ACTION, event -> {
             try {
                 vn.ninhkieupharma.pharmacy.common.dao.RelationalFeatureModuleDAO
-                        .validateEmployeeAccountFields(values);
+                        .validateEmployeeAccountFields(accountValues.get());
                 if (existingRow == null && password.getText().isBlank()) {
                     throw new IllegalArgumentException("Mật khẩu không được để trống.");
                 }
@@ -4579,18 +5053,15 @@ public class PageRenderer {
             }
         });
         dialog.setResultConverter(button -> button == ButtonType.OK ? ButtonType.OK : null);
-        java.util.Optional<ButtonType> result = dialog.showAndWait();
-        if (result.filter(ButtonType.OK::equals).isEmpty()) {
-            return java.util.Optional.empty();
-        }
-        return java.util.Optional.of(List.of(
-                inputs.get(0).getText().trim(),
-                inputs.get(1).getText().trim(),
-                inputs.get(2).getText().trim(),
-                inputs.get(3).getText().trim(),
-                inputs.get(4).getText().trim(),
-                "STAFF",
-                password.getText()));
+        return dialog.showAndWait().filter(ButtonType.OK::equals).map(ignored -> {
+            List<String> values = accountValues.get();
+            if (existingRow != null) {
+                return values;
+            }
+            List<String> creationValues = new ArrayList<>(values);
+            creationValues.remove(5);
+            return creationValues;
+        });
     }
 
     private List<String> preserveUnchangedValues(ModuleRow original, List<String> editedValues) {
@@ -4643,18 +5114,13 @@ public class PageRenderer {
 
     private boolean confirmDelete(ModuleDefinition module) {
         Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
-        boolean promotion = "UC-18".equals(module.id());
         boolean customer = "UC-16".equals(module.id());
-        alert.setTitle(Localization.text(promotion ? "Xác nhận vô hiệu hóa"
-                : customer ? "Xác nhận lưu trữ"
-                : "Xác nhận xóa"));
+        alert.setTitle(Localization.text(customer ? "Xác nhận lưu trữ" : "Xác nhận xóa"));
         alert.setHeaderText(module.title());
-        alert.setContentText(Localization.text(promotion
-                ? "Bạn có chắc muốn vô hiệu hóa chương trình đang chọn?"
-                : customer ? "Hồ sơ được lưu trữ, lịch sử mua hàng và điểm vẫn được giữ."
-                        : "Bạn có chắc muốn xóa dòng dữ liệu đang chọn?"));
+        alert.setContentText(Localization.text(customer ? "Hồ sơ được lưu trữ, lịch sử mua hàng và điểm vẫn được giữ."
+                : "Bạn có chắc muốn xóa dòng dữ liệu đang chọn?"));
         alert.getButtonTypes().setAll(ButtonType.CANCEL, ButtonType.OK);
-        if (customer || promotion) {
+        if (customer) {
             localizeSalesDialogButtons(alert);
         }
         return alert.showAndWait().filter(ButtonType.OK::equals).isPresent();
@@ -4683,27 +5149,37 @@ public class PageRenderer {
         return alert.showAndWait().filter(delete::equals).isPresent();
     }
 
-    private boolean confirmEndPromotionImmediately() {
+    private boolean confirmPromotionAction(ModuleRow row, String title, String message) {
         Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
-        alert.setTitle(Localization.text("Kết thúc ngay"));
-        alert.setHeaderText(Localization.text("Khuyến mãi & chương trình điểm"));
-        alert.setContentText(Localization.text(
-                "Bạn có chắc muốn kết thúc chương trình ngay và vô hiệu hóa chương trình đó?"));
+        alert.setTitle(Localization.text(title));
+        alert.setHeaderText(row.values().get(0) + " · " + row.values().get(1));
+        alert.setContentText(Localization.text(message));
         alert.getButtonTypes().setAll(ButtonType.CANCEL, ButtonType.OK);
         localizeSalesDialogButtons(alert);
+        ((Button) alert.getDialogPane().lookupButton(ButtonType.OK)).setDefaultButton(false);
+        ((Button) alert.getDialogPane().lookupButton(ButtonType.CANCEL)).setDefaultButton(true);
         return alert.showAndWait().filter(ButtonType.OK::equals).isPresent();
     }
 
     private void runMutation(Runnable mutation, Runnable onSuccess) {
+        runMutation(mutation, onSuccess, this::showInformation);
+    }
+
+    private void runModuleMutation(ModuleDefinition module, Runnable mutation, Runnable onSuccess) {
+        runMutation(mutation, onSuccess, List.of("UC-16", "UC-18").contains(module.id())
+                ? this::showSalesError : this::showInformation);
+    }
+
+    private void runMutation(Runnable mutation, Runnable onSuccess, BiConsumer<String, String> showFailure) {
         try {
             mutation.run();
             onSuccess.run();
         } catch (IllegalArgumentException | IllegalStateException | SecurityException | java.util.NoSuchElementException
                  | vn.ninhkieupharma.pharmacy.common.dao.DataAccessException exception) {
-            showInformation(Localization.text("Không thể cập nhật dữ liệu"),
+            showFailure.accept(Localization.text("Không thể cập nhật dữ liệu"),
                     Localization.text(exception.getMessage()));
         } catch (UnsupportedOperationException exception) {
-            showInformation(Localization.text("Thao tác chưa hỗ trợ"),
+            showFailure.accept(Localization.text("Thao tác chưa hỗ trợ"),
                     Localization.text(exception.getMessage()));
         }
     }
@@ -4751,6 +5227,7 @@ public class PageRenderer {
         customerSearch.setPromptText(Localization.text("Nhập tên, số điện thoại hoặc email khách hàng"));
         customerSearch.setPrefWidth(300);
         customerSearch.getStyleClass().add("search-input");
+        customerHeading.setLabelFor(customerSearch);
         ListView<ModuleRow> suggestions = new ListView<>(filteredCustomers);
         suggestions.setPrefHeight(132);
         suggestions.setMaxHeight(190);
@@ -4826,8 +5303,13 @@ public class PageRenderer {
         FlowPane customerActions = new FlowPane(10, 8, customerSearch, addCustomer, editCustomer, refreshCustomers);
         customerActions.setAlignment(Pos.CENTER_LEFT);
         customerSection.getChildren().addAll(
-                customerHeading, customerActions, customerDetails, customerStatus);
+                withRequiredMarker(customerHeading, REQUIRED), customerActions, customerDetails, customerStatus);
 
+        ObservableList<CheckoutLineControls> saleLines = FXCollections.observableArrayList(
+                line -> new Observable[]{line.instructions().prescribedProperty()});
+        var prescriptionRequired = Bindings.createBooleanBinding(
+                () -> saleLines.stream().anyMatch(line -> line.instructions().kind() == SaleLineKind.PRESCRIBED),
+                saleLines);
         TextField prescriptionCode = new TextField();
         DatePicker prescriptionDate = new DatePicker();
         prescriptionDate.setPromptText(Localization.text("Ngày kê đơn"));
@@ -4835,15 +5317,13 @@ public class PageRenderer {
         TextField doctor = new TextField();
         TextField clinic = new TextField();
         TextField diagnosis = new TextField();
-        Label prescriptionDateLabel = new Label(Localization.text("Ngày kê đơn"));
-        prescriptionDateLabel.getStyleClass().add("field-label");
-        prescriptionDateLabel.setLabelFor(prescriptionDate);
         FlowPane prescriptionFields = new FlowPane(12, 8,
-                checkoutLineField("Mã toa thuốc", prescriptionCode, 182),
-                new VBox(4, prescriptionDateLabel, prescriptionDate),
-                checkoutLineField("Bác sĩ kê đơn", doctor, 220),
-                checkoutLineField("Cơ sở khám", clinic, 230),
-                checkoutLineField("Chẩn đoán", diagnosis, 290));
+                checkoutLineField("Mã toa thuốc", prescriptionCode, 182, prescriptionRequired),
+                new VBox(4, formFieldLabel(Localization.text("Ngày kê đơn"), prescriptionDate, prescriptionRequired),
+                        prescriptionDate),
+                checkoutLineField("Bác sĩ kê đơn", doctor, 220, prescriptionRequired),
+                checkoutLineField("Cơ sở khám", clinic, 230, null),
+                checkoutLineField("Chẩn đoán", diagnosis, 290, null));
         Label prescriptionHint = new Label(Localization.text(
                 "Bắt buộc điền mã toa, ngày kê và bác sĩ nếu có thuốc kê đơn."));
         prescriptionHint.setWrapText(true);
@@ -4856,9 +5336,9 @@ public class PageRenderer {
         Runnable showPrescription = () -> prescriptionSection.setExpanded(true);
 
         CheckoutSummary summary = createOrderSummarySection();
-        List<CheckoutLineControls> saleLines = new ArrayList<>();
         Runnable refreshCheckout = () -> {
             refreshCheckoutPreview(saleLines, summary.subtotal());
+            summary.orderError().setText("");
             summary.stockStatus().setText("");
         };
         Runnable refreshAllergyWarnings = () -> {
@@ -4942,6 +5422,7 @@ public class PageRenderer {
         });
 
         summary.savePendingButton().setOnAction(event -> {
+            summary.orderError().setText("");
             try {
                 SalePendingOrder existing = activePendingSale[0];
                 SaleOrderRequest request = buildSaleOrderRequest(
@@ -4956,18 +5437,17 @@ public class PageRenderer {
                 summary.status().getStyleClass().setAll("helper-text");
             } catch (IllegalArgumentException | IllegalStateException
                      | vn.ninhkieupharma.pharmacy.common.dao.DataAccessException exception) {
-                showInformation(Localization.text("Không thể lưu đơn đang chờ"),
-                        Localization.text(exception.getMessage()));
+                summary.orderError().setText(Localization.text(exception.getMessage()));
                 return;
             }
             refreshSalesRows(renderedTable, featureService, module);
         });
 
         summary.completeButton().setOnAction(event -> {
+            summary.orderError().setText("");
             SalePendingOrder pending = activePendingSale[0];
             if (pending == null) {
-                showInformation(Localization.text("Không thể hoàn tất đơn"),
-                        Localization.text("Hãy lưu đơn Pending trước khi hoàn tất."));
+                summary.orderError().setText(Localization.text("Hãy lưu đơn Pending trước khi hoàn tất."));
                 return;
             }
             SaleReceipt receipt;
@@ -4988,8 +5468,7 @@ public class PageRenderer {
             } catch (IllegalArgumentException | IllegalStateException
                      | vn.ninhkieupharma.pharmacy.common.dao.DataAccessException exception) {
                 summary.stockStatus().setText("");
-                showInformation(Localization.text("Không thể hoàn tất đơn"),
-                        Localization.text(exception.getMessage()));
+                summary.orderError().setText(Localization.text(exception.getMessage()));
                 return;
             }
             resetOrder.run();
@@ -5012,7 +5491,7 @@ public class PageRenderer {
                 salesService.cancelPendingSale(authenticatedUserId, pending.id(), pending.revision());
             } catch (IllegalArgumentException | IllegalStateException
                      | vn.ninhkieupharma.pharmacy.common.dao.DataAccessException exception) {
-                showInformation(Localization.text("Không thể hủy đơn đang chờ"),
+                showSalesError(Localization.text("Không thể hủy đơn đang chờ"),
                         Localization.text(exception.getMessage()));
                 return;
             }
@@ -5026,7 +5505,7 @@ public class PageRenderer {
             ModuleRow selected = renderedTable.table().getSelectionModel().getSelectedItem();
             if (selected == null || selected.values().size() < 6
                     || !"PENDING".equalsIgnoreCase(selected.values().get(5))) {
-                showInformation(Localization.text("Chưa chọn đơn Pending"),
+                showSalesError(Localization.text("Chưa chọn đơn Pending"),
                         Localization.text("Hãy chọn một đơn đang chờ trong bảng."));
                 return;
             }
@@ -5089,7 +5568,7 @@ public class PageRenderer {
                 }
             } catch (IllegalArgumentException | IllegalStateException
                      | vn.ninhkieupharma.pharmacy.common.dao.DataAccessException exception) {
-                showInformation(Localization.text("Không thể tải đơn Pending"),
+                showSalesError(Localization.text("Không thể tải đơn Pending"),
                         Localization.text(exception.getMessage()));
             }
         };
@@ -5111,7 +5590,7 @@ public class PageRenderer {
         try {
             products.setAll(service.findSaleProducts());
         } catch (DataAccessException exception) {
-            showInformation(Localization.text("Không thể tải danh sách sản phẩm bán."),
+            showSalesError(Localization.text("Không thể tải danh sách sản phẩm bán."),
                     Localization.text(exception.getMessage()));
         }
     }
@@ -5180,7 +5659,7 @@ public class PageRenderer {
         try {
             refreshRows(table, service, module);
         } catch (vn.ninhkieupharma.pharmacy.common.dao.DataAccessException exception) {
-            showInformation(Localization.text("Không thể làm mới danh sách đơn"), Localization.text(exception.getMessage()));
+            showSalesError(Localization.text("Không thể làm mới danh sách đơn"), Localization.text(exception.getMessage()));
         }
     }
 
@@ -5276,7 +5755,8 @@ public class PageRenderer {
         emptyCart.setMaxWidth(Double.MAX_VALUE);
         emptyCart.visibleProperty().bind(javafx.beans.binding.Bindings.isEmpty(saleItems.getChildren()));
         emptyCart.managedProperty().bind(emptyCart.visibleProperty());
-        section.getChildren().addAll(heading, productPicker, cartHeading, emptyCart, saleItems);
+        section.getChildren().addAll(heading, productPicker, withRequiredMarker(cartHeading, REQUIRED),
+                emptyCart, saleItems);
         return section;
     }
 
@@ -5302,21 +5782,20 @@ public class PageRenderer {
         requestedPoints.setPromptText(Localization.text("Nhập số điểm khách muốn đổi"));
         requestedPoints.setMaxWidth(300);
         pointsLabel.setLabelFor(requestedPoints);
-        Label pointsError = new Label();
+        Label pointsError = formErrorLabel();
         pointsError.setId("checkout-points-error");
-        pointsError.getStyleClass().add("form-error");
-        pointsError.setWrapText(true);
-        pointsError.managedProperty().bind(pointsError.textProperty().isNotEmpty());
-        pointsError.visibleProperty().bind(pointsError.managedProperty());
         Label pointsLimit = new Label(Localization.text(
                 "Tiền giảm từ điểm tối đa bằng 50% tiền hàng ban đầu."));
         pointsLimit.getStyleClass().add("helper-text");
         Label subtotal = new Label(Localization.text("Tạm tính: ") + formatSaleMoney(BigDecimal.ZERO));
         subtotal.getStyleClass().add("invoice-total");
+        subtotal.setWrapText(true);
         Label status = new Label(Localization.text(
                 "Ưu đãi cố định đủ điều kiện tốt nhất sẽ được áp dụng tự động."));
         status.setWrapText(true);
         status.getStyleClass().add("helper-text");
+        Label orderError = formErrorLabel();
+        orderError.setId("checkout-order-error");
         Button savePending = new Button(Localization.text("Lưu đơn Pending"));
         savePending.getStyleClass().add("button-primary");
         Button completeOrder = new Button(Localization.text("Tính tiền và xác nhận"));
@@ -5336,10 +5815,10 @@ public class PageRenderer {
         stockStatus.visibleProperty().bind(stockStatus.managedProperty());
         FlowPane actions = new FlowPane(10, 8, checkStock, savePending, completeOrder, cancelPending, newOrder);
         VBox pointsSection = new VBox(6, pointsHeading, requestedPoints, pointsError, pointsLimit);
-        section.getChildren().addAll(heading, subtotal, pointsSection, notes, status, actions, stockStatus);
+        section.getChildren().addAll(heading, subtotal, pointsSection, notes, status, orderError, actions, stockStatus);
         return new CheckoutSummary(
-                section, requestedPoints, pointsBalance, pointsError, notes, subtotal, status, stockStatus, checkStock,
-                savePending, completeOrder, cancelPending, newOrder);
+                section, requestedPoints, pointsBalance, pointsError, notes, subtotal, status, orderError, stockStatus,
+                checkStock, savePending, completeOrder, cancelPending, newOrder);
     }
 
     private void addCheckoutLine(
@@ -5370,8 +5849,8 @@ public class PageRenderer {
         TextField quantity = new TextField(request.quantity().stripTrailingZeros().toPlainString());
         TextField treatmentDays = new TextField(Integer.toString(request.treatmentDays()));
         FlowPane inputs = new FlowPane(10, 8,
-                checkoutLineField("Số lượng", quantity, 90),
-                checkoutLineField("Ngày điều trị", treatmentDays, 130));
+                checkoutLineField("Số lượng", quantity, 90, REQUIRED),
+                checkoutLineField("Ngày điều trị", treatmentDays, 130, REQUIRED));
         CheckoutLineInstructions instructions = new CheckoutLineInstructions(product, request, kind -> {
             if (kind == SaleLineKind.PRESCRIBED) {
                 showPrescription.run();
@@ -5398,13 +5877,11 @@ public class PageRenderer {
         treatmentDays.textProperty().addListener((observable, oldValue, newValue) -> refreshAmounts.run());
     }
 
-    private VBox checkoutLineField(String title, TextField input, double width) {
-        Label label = new Label(Localization.text(title));
-        label.getStyleClass().add("field-label");
-        label.setLabelFor(input);
-        input.setPromptText(label.getText());
+    private VBox checkoutLineField(String title, TextField input, double width, ObservableBooleanValue required) {
+        String label = Localization.text(title);
+        input.setPromptText(label);
         input.setPrefWidth(width);
-        return new VBox(4, label, input);
+        return new VBox(4, formFieldLabel(label, input, required), input);
     }
 
     private boolean incrementCheckoutLine(List<CheckoutLineControls> lines, SaleProduct product) {
@@ -5628,7 +6105,7 @@ public class PageRenderer {
             dialog.showAndWait();
         } catch (IllegalArgumentException | IllegalStateException
                  | vn.ninhkieupharma.pharmacy.common.dao.DataAccessException exception) {
-            showInformation(Localization.text("Không thể tải chi tiết đơn hàng"),
+            showSalesError(Localization.text("Không thể tải chi tiết đơn hàng"),
                     Localization.text(exception.getMessage()));
         }
     }
@@ -5660,6 +6137,8 @@ public class PageRenderer {
                 invalidQuantity = true;
             }
         }
+        subtotalLabel.getStyleClass().removeAll("form-error", "invoice-total");
+        subtotalLabel.getStyleClass().add(invalidQuantity ? "form-error" : "invoice-total");
         subtotalLabel.setText(invalidQuantity
                 ? Localization.text("Nhập số lượng hợp lệ để xem tạm tính.")
                 : Localization.text("Tạm tính (chưa trừ ưu đãi/điểm): ")
@@ -5714,13 +6193,15 @@ public class PageRenderer {
         Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
         alert.setTitle(Localization.text("Cảnh báo dị ứng"));
         alert.setHeaderText(Localization.text("Có thành phần trùng với dị ứng đã khai báo"));
-        alert.setContentText(Localization.text(
+        Label warningMessage = dialogErrorLabel();
+        warningMessage.setText(Localization.text(
                 "Chỉ tiếp tục sau khi đã kiểm tra và xác nhận tư vấn với khách hàng:") + "\n"
                 + warnings.stream()
                         .map(warning -> warning.productName() + " — "
                                 + warning.ingredientName() + " (" + warning.allergenName() + ")")
                         .distinct()
                         .collect(java.util.stream.Collectors.joining("\n")));
+        alert.getDialogPane().setContent(warningMessage);
         alert.getButtonTypes().setAll(ButtonType.CANCEL, ButtonType.OK);
         localizeSalesDialogButtons(alert);
         return alert.showAndWait().filter(ButtonType.OK::equals).isPresent();
@@ -5729,7 +6210,7 @@ public class PageRenderer {
     private boolean confirmSalePayment(SaleQuote quote, javafx.stage.Window owner) {
         SalesMoney money = SalesMoney.capture(exchangeRateService);
         if (!money.available()) {
-            showInformation(Localization.text("Xác nhận thanh toán"), Localization.text("Tỷ giá chưa sẵn sàng"));
+            showSalesError(Localization.text("Xác nhận thanh toán"), Localization.text("Tỷ giá chưa sẵn sàng"));
             return false;
         }
         SaleReceipt amounts = quote.amounts();
@@ -5893,7 +6374,7 @@ public class PageRenderer {
             } catch (IllegalArgumentException | IllegalStateException | java.util.NoSuchElementException
                      | vn.ninhkieupharma.pharmacy.common.dao.DataAccessException
                      | UnsupportedOperationException exception) {
-                showInformation(Localization.text("Không thể cập nhật khách hàng"),
+                showSalesError(Localization.text("Không thể cập nhật khách hàng"),
                         Localization.text(exception.getMessage()));
                 draft = new ModuleRow(
                         selectedCustomer == null ? UUID.randomUUID() : selectedCustomer.id(),
@@ -5920,7 +6401,7 @@ public class PageRenderer {
             phone.setText(initialPhone);
         }
         TextField email = customerTextField(oldValues, 2);
-        TextField dateOfBirth = customerBirthDateField(oldValues, 5);
+        CustomerBirthDateFields dateOfBirth = customerBirthDateFields(oldValues, 5);
         TextArea allergies = new TextArea(oldValues.size() > 3 ? oldValues.get(3) : "");
         allergies.setPromptText(Localization.text("Mỗi dòng: một chất dị ứng"));
         allergies.setPrefRowCount(4);
@@ -5931,29 +6412,25 @@ public class PageRenderer {
         fields.setHgap(16);
         fields.setVgap(12);
         fields.setPadding(new Insets(12, 0, 8, 0));
-        addCustomerField(fields, 0, "Họ và tên", name);
-        addCustomerField(fields, 1, "Điện thoại", phone);
-        addCustomerField(fields, 2, "Email", email);
-        addCustomerField(fields, 3, "Ngày sinh", dateOfBirth);
-        addCustomerField(fields, 4, "Chất dị ứng", allergies);
+        addCustomerProfileFields(fields, name, phone, email, dateOfBirth);
+        addCustomerField(fields, 3, "Chất dị ứng", allergies);
         if (oldValues.size() > 4) {
             Label loyaltyPoints = new Label(Localization.text("Điểm hiện có: ") + oldValues.get(4));
             loyaltyPoints.getStyleClass().add("helper-text");
-            addCustomerField(fields, 5, "Điểm", loyaltyPoints);
+            addCustomerField(fields, 4, "Điểm", loyaltyPoints);
         }
-        Label validationMessage = new Label();
-        validationMessage.getStyleClass().add("form-error");
-        validationMessage.setWrapText(true);
-        VBox content = new VBox(12, fields, new Label(Localization.text(
-                "Nhân viên không thể thay đổi điểm tích lũy hoặc trạng thái hạn chế bán.")), validationMessage);
-        content.getChildren().get(1).getStyleClass().add("helper-text");
+        Label validationMessage = dialogErrorLabel();
+        Label note = new Label(Localization.text(
+                "Nhân viên không thể thay đổi điểm tích lũy hoặc trạng thái hạn chế bán."));
+        note.getStyleClass().add("helper-text");
+        VBox content = new VBox(12, validationMessage, fields, note);
         dialog.getDialogPane().setContent(content);
         dialog.getDialogPane().setPrefWidth(620);
 
         javafx.scene.Node okButton = dialog.getDialogPane().lookupButton(ButtonType.OK);
         okButton.addEventFilter(ActionEvent.ACTION, event -> {
             String validationError = validateCustomerForm(
-                    name, phone, email, dateOfBirth, new CheckBox(), new TextField());
+                    name, phone, email, dateOfBirth, false, "");
             if (!validationError.isEmpty()) {
                 validationMessage.setText(Localization.text(validationError));
                 event.consume();
@@ -5962,7 +6439,7 @@ public class PageRenderer {
         dialog.setResultConverter(button -> button == ButtonType.OK
                 ? List.of(name.getText().trim(), phone.getText().trim(),
                         email.getText().trim(), allergies.getText().trim(),
-                        dateOfBirth.getText().strip())
+                        dateOfBirth.value())
                 : null);
         return dialog.showAndWait();
     }
@@ -6164,6 +6641,40 @@ public class PageRenderer {
 
     private String formatCurrency(long amount) {
         return formatSaleMoney(BigDecimal.valueOf(amount));
+    }
+
+    private static Label formErrorLabel() {
+        Label label = new Label();
+        label.getStyleClass().add("form-error");
+        label.setWrapText(true);
+        label.setMinHeight(Region.USE_PREF_SIZE);
+        label.visibleProperty().bind(label.textProperty().isNotEmpty());
+        label.managedProperty().bind(label.visibleProperty());
+        return label;
+    }
+
+    private static Label dialogErrorLabel() {
+        Label label = formErrorLabel();
+        label.getStylesheets().add(appStylesheet());
+        return label;
+    }
+
+    private static String appStylesheet() {
+        return Objects.requireNonNull(PageRenderer.class.getResource(
+                "/vn/ninhkieupharma/pharmacy/styles/app.css")).toExternalForm();
+    }
+
+    private void showSalesError(String title, String message) {
+        Alert alert = new Alert(Alert.AlertType.ERROR);
+        alert.setTitle(title);
+        alert.setHeaderText(null);
+        alert.getButtonTypes().setAll(ButtonType.CLOSE);
+        localizeSalesDialogButtons(alert);
+        Label content = dialogErrorLabel();
+        content.setText(message);
+        alert.getDialogPane().setContent(content);
+        alert.getDialogPane().setPrefWidth(480);
+        alert.showAndWait();
     }
 
     private void showInformation(String title, String message) {

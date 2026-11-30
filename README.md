@@ -4,16 +4,12 @@
 
 ## Cài và chạy trên Windows
 
-1. Cài JDK 21 trở lên, Maven 3.9 trở lên và MySQL 8.0.16 trở lên. Kiểm tra `java -version` và `mvn -version` trong terminal.
+1. Cài JDK 21 trở lên, Maven 3.9 trở lên và MySQL 8.0.16 trở lên. Kiểm tra `java -version` và `mvn -version` trong terminal. Trình chạy cũng nhận Maven qua `MAVEN_HOME` hoặc bản đi kèm NetBeans trong Program Files.
 2. Khởi động MySQL. Với database mới, chỉ cần nhập [`environment/01_schema_nkp_db.sql`](environment/01_schema_nkp_db.sql) bằng MySQL Workbench, phpMyAdmin hoặc công cụ MySQL bạn đang dùng. File tạo database `nkp_db` với schema mới nhất và dữ liệu mẫu.
 3. Mở PowerShell ở thư mục gốc dự án và chạy `.\environment\run.bat`. Khi được hỏi, nhập thông tin kết nối MySQL và đặt mật khẩu ban đầu cho `admin_demo`. Script gợi ý máy chủ `127.0.0.1`, cổng `3306`, database `nkp_db` và tài khoản MySQL `root`.
 4. Đăng nhập bằng `admin_demo` và mật khẩu vừa đặt. Để thử vai trò nhân viên, mở **Nhân viên & tài khoản (UC-01)** và tạo tài khoản `STAFF`.
 
-Nếu đang dùng database cũ và ứng dụng báo thiếu các cột chấm công của `schedule_assignments`, hãy sao lưu database trước, chọn database theo `PHARMACY_DB_NAME` trong MySQL Workbench, rồi chạy [`environment/02_migrate_attendance.sql`](environment/02_migrate_attendance.sql) một lần. Không chạy lại migration sau khi đã áp dụng thành công.
-
-Nếu sau đó ứng dụng báo thiếu cột trong `customers`, chọn đúng database như trên và chạy [`environment/03_migrate_customer_columns.sql`](environment/03_migrate_customer_columns.sql). Script này chỉ thêm cột còn thiếu và có thể chạy lại an toàn.
-
-Nếu ứng dụng báo thiếu cột liều dùng trong `sale_items`, chạy [`environment/04_migrate_sale_item_dosage.sql`](environment/04_migrate_sale_item_dosage.sql) trên cùng database. Script này giữ nguyên các dòng bán hàng cũ và có thể chạy lại an toàn.
+Các script nâng cấp database cũ nằm trong [`environment/migrations`](environment/migrations). Nếu ứng dụng báo thiếu các cột chấm công của `schedule_assignments`, hãy sao lưu database, chọn database theo `PHARMACY_DB_NAME` trong MySQL Workbench, rồi chạy [`02_migrate_attendance.sql`](environment/migrations/02_migrate_attendance.sql) một lần.
 
 Script lưu cấu hình trên máy vào `environment/.env`. Git bỏ qua file này. Chạy `.\environment\run.bat /setup` để đổi cấu hình.
 

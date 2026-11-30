@@ -5,6 +5,7 @@ import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import vn.ninhkieupharma.pharmacy.common.auth.User;
 import vn.ninhkieupharma.pharmacy.common.auth.UserRole;
 import vn.ninhkieupharma.pharmacy.common.service.FeatureServices;
+import vn.ninhkieupharma.pharmacy.common.service.Localization;
 import vn.ninhkieupharma.pharmacy.common.service.ModuleCatalog;
 
 import java.util.List;
@@ -61,19 +62,31 @@ class CategoryDeletionMySqlIntegrationTest {
             var services = new FeatureServices(new RelationalFeatureModuleDAO(
                     new User(2, "admin_demo", "", UserRole.ADMIN, true)));
             var service = services.forModule(categories);
-            var rows = service.findAll(categories);
-            for (long categoryId : List.of(91001L, 91002L)) {
-                var linked = rows.stream().filter(row -> row.id().getLeastSignificantBits() == categoryId)
-                        .findFirst().orElseThrow();
-                var blocked = assertThrows(IllegalArgumentException.class, () -> service.delete(categories, linked.id()));
-                assertEquals("Không thể xóa danh mục vì còn sản phẩm hoặc dữ liệu khác đang tham chiếu.",
-                        blocked.getMessage());
-            }
+            boolean originalLanguage = Localization.isEnglish();
+            try {
+                if (!originalLanguage) {
+                    Localization.toggleLanguage();
+                }
+                var rows = service.findAll(categories);
+                for (long categoryId : List.of(91001L, 91002L)) {
+                    var linked = rows.stream().filter(row -> row.id().getLeastSignificantBits() == categoryId)
+                            .findFirst().orElseThrow();
+                    var blocked = assertThrows(
+                            IllegalArgumentException.class, () -> service.delete(categories, linked.id()));
+                    assertEquals(
+                            "Cannot delete this category because products or other records still reference it.",
+                            blocked.getMessage());
+                }
 
-            var unused = rows.stream().filter(row -> row.id().getLeastSignificantBits() == 91003)
-                    .findFirst().orElseThrow();
-            service.delete(categories, unused.id());
-            assertFalse(service.findAll(categories).stream().anyMatch(row -> row.id().equals(unused.id())));
+                var unused = rows.stream().filter(row -> row.id().getLeastSignificantBits() == 91003)
+                        .findFirst().orElseThrow();
+                service.delete(categories, unused.id());
+                assertFalse(service.findAll(categories).stream().anyMatch(row -> row.id().equals(unused.id())));
+            } finally {
+                if (Localization.isEnglish() != originalLanguage) {
+                    Localization.toggleLanguage();
+                }
+            }
         }
     }
 }

@@ -76,13 +76,15 @@ public final class AttendanceService extends AbstractFeatureModuleService {
     @Override
     public ModuleRow create(ModuleDefinition module, List<String> values) {
         validateTimes(values);
-        return super.create(module, normalizeTimes(values));
+        List<String> normalizedValues = normalizeTimes(values);
+        return super.create(module, normalizedValues);
     }
 
     @Override
     public ModuleRow update(ModuleDefinition module, UUID rowId, List<String> values) {
         validateTimes(values);
-        return super.update(module, rowId, normalizeTimes(values));
+        List<String> normalizedValues = normalizeTimes(values);
+        return super.update(module, rowId, normalizedValues);
     }
 
     private List<String> normalizeTimes(List<String> values) {
@@ -90,28 +92,19 @@ public final class AttendanceService extends AbstractFeatureModuleService {
             return values;
         }
         List<String> normalized = new ArrayList<>(values);
-        normalized.set(2, normalizeAttendanceTime(values.get(2), false));
-        normalized.set(3, normalizeAttendanceTime(values.get(3), true));
+        normalized.set(2, normalizeTime(values.get(2)));
+        if (!values.get(3).isBlank() && !values.get(3).equals("—")) {
+            normalized.set(3, normalizeTime(values.get(3)));
+        }
         return List.copyOf(normalized);
     }
 
-    private String normalizeAttendanceTime(String value, boolean allowMissing) {
-        if (allowMissing && (value == null || value.isBlank() || value.equals("—"))) {
-            return value == null ? "" : value;
-        }
-        if (value == null) {
-            return "";
-        }
+    private String normalizeTime(String value) {
         try {
-            if (value.matches("\\d{1,2}:\\d{2}")) {
-                return value;
-            }
+            LocalTime.parse(value, DateTimeFormatter.ofPattern("H:mm"));
+            return value;
+        } catch (DateTimeParseException timeException) {
             return parseAttendanceDateTime(value).format(ISO_DATE_TIME);
-        } catch (DateTimeParseException exception) {
-            throw new IllegalArgumentException(
-                    Localization.text("Time must use H:mm, HH:mm dd/MM/yyyy, dd/MM/yyyy HH:mm, "
-                            + "or YYYY-MM-DD HH:mm format: ") + value,
-                    exception);
         }
     }
 
@@ -146,22 +139,10 @@ public final class AttendanceService extends AbstractFeatureModuleService {
             return LocalTime.parse(value, DateTimeFormatter.ofPattern("H:mm"));
         } catch (DateTimeParseException timeException) {
             try {
-                return LocalDateTime.parse(value, DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-                        .toLocalTime();
+                return parseAttendanceDateTime(value).toLocalTime();
             } catch (DateTimeParseException dateTimeException) {
-                try {
-                    return LocalDateTime.parse(value, DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))
-                            .toLocalTime();
-                } catch (DateTimeParseException vietnameseException) {
-                    try {
-                        return LocalDateTime.parse(value, DateTimeFormatter.ofPattern("H:mm dd/MM/yyyy"))
-                                .toLocalTime();
-                    } catch (DateTimeParseException timeFirstException) {
-                        vietnameseException.addSuppressed(timeException);
-                        timeFirstException.addSuppressed(dateTimeException);
-                        throw timeFirstException;
-                    }
-                }
+                dateTimeException.addSuppressed(timeException);
+                throw dateTimeException;
             }
         }
     }
@@ -183,16 +164,16 @@ public final class AttendanceService extends AbstractFeatureModuleService {
             }
         }
     }
+
     private double workedHours(ModuleRow row) {
         List<String> values = row.values();
         if (values.get(2).isBlank() || values.get(3).isBlank() || values.get(3).equals("—")) {
             return 0;
         }
         try {
-            DateTimeFormatter dateTimeFormatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
             try {
-                LocalDateTime start = LocalDateTime.parse(values.get(2), dateTimeFormatter);
-                LocalDateTime end = LocalDateTime.parse(values.get(3), dateTimeFormatter);
+                LocalDateTime start = parseAttendanceDateTime(values.get(2));
+                LocalDateTime end = parseAttendanceDateTime(values.get(3));
                 return Duration.between(start, end).toMinutes() / 60.0;
             } catch (DateTimeParseException ignored) {
                 LocalTime start = parseAttendanceTime(values.get(2));

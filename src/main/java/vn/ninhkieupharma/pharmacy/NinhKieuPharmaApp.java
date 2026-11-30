@@ -3,6 +3,7 @@ package vn.ninhkieupharma.pharmacy;
 import javafx.application.Application;
 import javafx.application.Platform;
 import javafx.fxml.FXMLLoader;
+import javafx.scene.image.Image;
 import javafx.scene.Scene;
 import javafx.scene.control.Alert;
 import javafx.stage.Stage;
@@ -71,6 +72,9 @@ public class NinhKieuPharmaApp extends Application {
                 authenticationService, exchangeRateService);
         stage.setTitle("Ninh Kieu Pharma | "
                 + Localization.text("Quản lý vận hành nhà thuốc"));
+        stage.getIcons().add(new Image(Objects.requireNonNull(
+                NinhKieuPharmaApp.class.getResourceAsStream(
+                        "/vn/ninhkieupharma/pharmacy/images/ninh-kieu-pharma-icon-capsule.png"))));
         stage.setMinWidth(1080);
         stage.setMinHeight(700);
         stage.setScene(scene);

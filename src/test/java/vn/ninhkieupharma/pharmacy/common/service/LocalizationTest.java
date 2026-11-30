@@ -48,6 +48,39 @@ class LocalizationTest {
     }
 
     @Test
+    void productAndSupplierModuleMetadataIsLocalizedInEnglish() {
+        boolean originalLanguage = Localization.isEnglish();
+        try {
+            if (!originalLanguage) {
+                Localization.toggleLanguage();
+            }
+            ModuleCatalog.MODULES.stream()
+                    .filter(module -> Set.of("UC-07", "UC-08", "UC-09", "UC-11").contains(module.id()))
+                    .map(Localization::localize)
+                    .flatMap(module -> Stream.of(
+                            Stream.of(module.title(), module.group(), module.description(), module.actionLabel()),
+                            module.columns().stream(), module.formFields().stream()).flatMap(stream -> stream))
+                    .forEach(label -> assertTrue(label.matches("\\p{ASCII}*"), () -> "Untranslated label: " + label));
+            assertEquals("Period", Localization.text("Kỳ"));
+            assertEquals("Group By", Localization.text("Gộp theo"));
+            assertEquals("High", Localization.text("Cao"));
+            assertEquals("Cannot delete this category because products or other records still reference it.",
+                    Localization.text("Không thể xóa danh mục vì còn sản phẩm hoặc dữ liệu khác đang tham chiếu."));
+            assertEquals("Selling price cannot be negative.", Localization.text("Giá bán không được âm."));
+            assertEquals("Enter a valid selling price (e.g., 25000).",
+                    Localization.text("Giá bán phải là số hợp lệ (ví dụ: 25000)."));
+            assertEquals("Selling price exceeds the allowed limit.",
+                    Localization.text("Giá bán vượt quá giới hạn cho phép."));
+            assertEquals("Minimum age must be a whole number from 0 to 120.",
+                    Localization.text("Tuổi tối thiểu phải là số nguyên từ 0 đến 120."));
+        } finally {
+            if (Localization.isEnglish() != originalLanguage) {
+                Localization.toggleLanguage();
+            }
+        }
+    }
+
+    @Test
     void warehouseModulesAndWorkflowMessagesAreLocalizedInEnglish() {
         boolean originalLanguage = Localization.isEnglish();
         try {
@@ -68,6 +101,17 @@ class LocalizationTest {
             assertEquals("Stocktake adjustment KK-3",
                     Localization.inventoryMovementNoteText("Điều chỉnh từ phiên KK-3"));
             assertEquals("Damaged stock recorded", Localization.inventoryMovementNoteText("Ghi nhận hư hỏng"));
+            assertEquals("Confirming this receipt updates inventory. It cannot be edited or deleted afterward.",
+                    Localization.text("Xác nhận phiếu sẽ cập nhật tồn kho. Sau khi xác nhận, không thể sửa hoặc xóa phiếu."));
+            assertEquals("The draft receipt and its line items will be permanently deleted. Inventory will not change.",
+                    Localization.text("Phiếu nháp và các dòng hàng sẽ bị xóa vĩnh viễn. Tồn kho không thay đổi."));
+            assertEquals("The draft stocktake session and its count entries will be permanently deleted. Inventory will not change.",
+                    Localization.text("Phiên kiểm kê nháp và các dòng kiểm kê sẽ bị xóa vĩnh viễn. Tồn kho không thay đổi."));
+            assertEquals("Editing an unconfirmed receipt does not change inventory.",
+                    Localization.text("Chỉnh sửa phiếu chưa xác nhận; tồn kho vẫn chưa thay đổi."));
+            assertEquals("Edit Stocktake Session", Localization.text("Sửa phiên kiểm kê"));
+            assertEquals("Editing an unconfirmed session does not change inventory.",
+                    Localization.text("Chỉnh sửa phiên chưa xác nhận; tồn kho vẫn chưa thay đổi."));
             assertEquals("Quantity must be a valid number.",
                     Localization.text("Số lượng") + Localization.text(" phải là số hợp lệ."));
         } finally {
@@ -155,6 +199,17 @@ class LocalizationTest {
             assertEquals("Medical Supplies", Localization.productText("Vật tư y tế"));
             assertEquals("Blister Pack", Localization.productText("Vỉ"));
             assertEquals("Tablet", Localization.productText("Viên nén"));
+            assertEquals("Tablet", Localization.productText("Vien nen"));
+            assertEquals("Capsule", Localization.productText("Vien nang"));
+            assertEquals("Soft Capsule", Localization.productText("Vien nang mem"));
+            assertEquals("Solution", Localization.productText("Dung dich"));
+            assertEquals("Medical Device", Localization.productText("Thiet bi y te"));
+            assertEquals("Medical devices", Localization.productText("Dung cu y te"));
+            assertEquals("Mother and baby products", Localization.productText("San pham me va be"));
+            assertEquals("Blister Pack", Localization.productText("vi"));
+            assertEquals("Box", Localization.productText("hop"));
+            assertEquals("Bottle", Localization.productText("chai"));
+            assertEquals("Set", Localization.productText("bo"));
             assertEquals("Yes", Localization.productText("Yes"));
             assertEquals("No", Localization.productText("No"));
             assertEquals("Active", Localization.productText("ACTIVE"));

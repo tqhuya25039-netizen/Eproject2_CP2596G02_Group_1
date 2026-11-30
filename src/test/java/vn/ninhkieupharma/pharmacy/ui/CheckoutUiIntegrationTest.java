@@ -2,6 +2,7 @@ package vn.ninhkieupharma.pharmacy.ui;
 
 import javafx.application.Platform;
 import javafx.event.Event;
+import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
@@ -19,6 +20,7 @@ import javafx.scene.control.TitledPane;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.VBox;
+import javafx.scene.paint.Color;
 import javafx.stage.Popup;
 import javafx.stage.Stage;
 import javafx.stage.Window;
@@ -53,6 +55,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @EnabledIfEnvironmentVariable(named = "PHARMACY_UI_INTEGRATION_TEST", matches = "true")
@@ -94,7 +97,7 @@ class CheckoutUiIntegrationTest {
     }
 
     @SuppressWarnings("unchecked")
-    private static void exerciseCheckout() {
+    private static void exerciseCheckout() throws Exception {
         CheckoutRepository repository = new CheckoutRepository();
         PageRenderer renderer = new PageRenderer(
                 new FeatureServices(repository), new ExchangeRateService(), 2, UserRole.STAFF);
@@ -115,6 +118,7 @@ class CheckoutUiIntegrationTest {
             assertTrue(prescription.isExpanded());
             assertTrue(prescription.getParent().getChildrenUnmodifiable().indexOf(prescription)
                     < medications.getParent().getChildrenUnmodifiable().indexOf(medications));
+            assertRequiredFields(page, "1. Thông tin khách hàng", "Giỏ hàng");
             var pointBalance = (Label) page.lookup("#checkout-points-balance");
             var pointError = (Label) page.lookup("#checkout-points-error");
             var pointInput = (TextField) page.lookup("#checkout-points-requested");
@@ -123,6 +127,7 @@ class CheckoutUiIntegrationTest {
 
             selectCustomer(page, "0910000001");
             assertEquals("Current points: 1,250", pointBalance.getText());
+            exerciseCustomerProfile(page, repository);
             pointInput.setText("12");
             selectCustomer(page, "0910000002");
             assertEquals("Current points: 0", pointBalance.getText());
@@ -168,15 +173,24 @@ class CheckoutUiIntegrationTest {
             initialQuantity.setText("2");
             var cart = (VBox) page.lookup(".checkout-cart");
             var prescribed = (VBox) cart.getChildren().getFirst();
-            assertTrue(((RadioButton) prescribed.lookup("#checkout-line-add-on")).isSelected());
+            var addOnOption = (RadioButton) prescribed.lookup("#checkout-line-add-on");
+            var prescribedOption = (RadioButton) prescribed.lookup("#checkout-line-prescribed");
+            assertTrue(addOnOption.isSelected());
+            assertRequiredFields(prescribed, "Loại thuốc", "Số lượng", "Ngày điều trị");
             prescription.setExpanded(false);
-            ((RadioButton) prescribed.lookup("#checkout-line-prescribed")).fire();
+            prescribedOption.fire();
             assertTrue(prescription.isExpanded());
+            assertRequiredFields(prescription, "Mã toa thuốc", "Ngày kê đơn", "Bác sĩ kê đơn");
+            addOnOption.fire();
+            assertRequiredFields(prescription);
+            prescribedOption.fire();
             textField(page, "Mã toa thuốc").setText("TOA-01");
             ((DatePicker) prescription.lookup(".date-picker")).setValue(LocalDate.now().minusDays(1));
             textField(page, "Bác sĩ kê đơn").setText("Test doctor");
             ((TextField) prescribed.lookup("#checkout-dose-amount")).setText("1,5");
+            assertRequiredFields(prescribed, "Loại thuốc", "Số lượng", "Ngày điều trị", "Đơn vị liều");
             selectOption(prescribed, "#checkout-dose-unit", "Sachet");
+            assertRequiredFields(prescribed, "Loại thuốc", "Số lượng", "Ngày điều trị", "Đơn vị liều", "Liều mỗi lần");
             selectOption(prescribed, "#checkout-dose-timing", "After meals");
             ((CheckBox) prescribed.lookup("#checkout-dose-morning")).fire();
             ((CheckBox) prescribed.lookup("#checkout-dose-evening")).fire();
@@ -205,7 +219,18 @@ class CheckoutUiIntegrationTest {
             assertTrue(save.isDisabled());
             pointInput.setText("12");
             assertFalse(save.isDisabled());
+            repository.saveError = "The customer is too young to use Test Rx product. The minimum age is 18.";
             save.fire();
+            Label orderError = (Label) page.lookup("#checkout-order-error");
+            page.applyCss();
+            assertTrue(orderError.isVisible());
+            assertEquals(repository.saveError, orderError.getText());
+            assertEquals(Color.web("#B91C1C"), orderError.getTextFill());
+            assertNull(repository.pending);
+
+            repository.saveError = null;
+            save.fire();
+            assertFalse(orderError.isVisible());
             assertEquals(12L, repository.pending.request().requestedPoints());
             var saved = repository.pending.request().lines();
             assertEquals(List.of(SaleLineKind.PRESCRIBED, SaleLineKind.ADD_ON, SaleLineKind.PRESCRIBED),
@@ -221,6 +246,7 @@ class CheckoutUiIntegrationTest {
 
             button(page, "Đơn mới").fire();
             assertTrue(pointInput.isDisabled());
+            assertRequiredFields(prescription);
             repository.customerPoints = 5;
             var orders = (TableView<ModuleRow>) page.lookup(".data-table");
             assertEquals("Pending", orders.getColumns().get(5).getCellData(0));
@@ -265,9 +291,124 @@ class CheckoutUiIntegrationTest {
             assertEquals("VOIDED", orders.getItems().getFirst().values().get(5));
             assertEquals("Voided", orders.getColumns().get(5).getCellData(0));
             assertTrue(button(page, "Cancel pending order").isDisabled());
+            exerciseReport(stage, repository);
+            PromotionUiSmoke.exercisePromotionForm();
         } finally {
             stage.close();
         }
+    }
+
+    private static void exerciseReport(Stage stage, FeatureModuleDAO repository) {
+        PageRenderer renderer = new PageRenderer(
+                new FeatureServices(repository), new ExchangeRateService(), 1, UserRole.ADMIN);
+        var report = ModuleCatalog.MODULES.stream()
+                .filter(module -> module.id().equals("UC-19")).findFirst().orElseThrow();
+        Parent page = (Parent) renderer.render(Localization.localize(report));
+        stage.getScene().setRoot(page);
+        assertRequiredFields(page, "Kỳ báo cáo", "Từ ngày", "Đến ngày");
+
+        ComboBox<?> period = page.lookupAll(".label").stream()
+                .filter(Label.class::isInstance)
+                .map(Label.class::cast)
+                .filter(label -> Localization.text("Kỳ báo cáo").equals(label.getText()))
+                .map(label -> (ComboBox<?>) label.getLabelFor())
+                .findFirst().orElseThrow();
+        selectReportPeriod(period, "Tháng");
+        assertRequiredFields(page, "Kỳ báo cáo", "Năm", "Tháng");
+        selectReportPeriod(period, "Quý");
+        assertRequiredFields(page, "Kỳ báo cáo", "Năm", "Quý");
+        selectReportPeriod(period, "Năm");
+        assertRequiredFields(page, "Kỳ báo cáo", "Năm");
+        selectReportPeriod(period, "Khoảng ngày");
+        assertRequiredFields(page, "Kỳ báo cáo", "Từ ngày", "Đến ngày");
+    }
+
+    private static <T> void selectReportPeriod(ComboBox<T> period, String title) {
+        T option = period.getItems().stream()
+                .filter(item -> Localization.text(title).equals(period.getConverter().toString(item)))
+                .findFirst().orElseThrow();
+        period.getSelectionModel().select(option);
+    }
+
+    private static void assertRequiredFields(Parent page, String... names) {
+        List<String> labels = assertRequiredMarkers(page, names.length).stream()
+                .map(marker -> (Label) marker.getParent().getChildrenUnmodifiable().getFirst())
+                .map(Label::getText)
+                .sorted().toList();
+        assertEquals(List.of(names).stream().map(Localization::text).sorted().toList(), labels);
+    }
+
+    private static void exerciseCustomerProfile(Parent page, CheckoutRepository repository) throws Exception {
+        FutureTask<Void> editProfile = new FutureTask<>(() -> {
+            DialogPane dialog = Window.getWindows().stream()
+                    .filter(Window::isShowing)
+                    .map(window -> window.getScene().getRoot())
+                    .filter(DialogPane.class::isInstance)
+                    .map(DialogPane.class::cast).findFirst().orElseThrow();
+            Window dialogWindow = dialog.getScene().getWindow();
+            try {
+                TextField day = (TextField) dialog.lookup("#customer-birth-day");
+                TextField month = (TextField) dialog.lookup("#customer-birth-month");
+                TextField year = (TextField) dialog.lookup("#customer-birth-year");
+                assertEquals("", day.getText());
+                assertEquals("", month.getText());
+                assertEquals("1992", year.getText());
+                assertRequiredMarkers(dialog, 2);
+
+                year.clear();
+                day.setText("5");
+                assertRequiredMarkers(dialog, 4);
+                Button saveProfile = (Button) dialog.lookupButton(ButtonType.OK);
+                saveProfile.fire();
+                assertTrue(dialogWindow.isShowing());
+                dialog.applyCss();
+                Label validationError = dialog.lookupAll(".form-error").stream()
+                        .filter(Label.class::isInstance)
+                        .map(Label.class::cast)
+                        .filter(Label::isVisible)
+                        .findFirst().orElseThrow();
+                assertFalse(validationError.getText().isBlank());
+                assertEquals(Color.web("#B91C1C"), validationError.getTextFill());
+
+                month.setText("3");
+                year.setText("1992");
+                saveProfile.fire();
+                assertFalse(dialogWindow.isShowing());
+            } finally {
+                if (dialogWindow.isShowing()) {
+                    ((Button) dialog.lookupButton(ButtonType.CANCEL)).fire();
+                }
+            }
+            return null;
+        });
+        Platform.runLater(editProfile);
+        button(page, "Sửa thông tin khách").fire();
+        editProfile.get(5, TimeUnit.SECONDS);
+        assertEquals("1992-03-05", repository.customerBirthDate);
+    }
+
+    private static List<Label> assertRequiredMarkers(Parent form, int expectedCount) {
+        form.applyCss();
+        List<Label> markers = form.lookupAll(".required-marker").stream()
+                .filter(Label.class::isInstance)
+                .map(Label.class::cast)
+                .filter(CheckoutUiIntegrationTest::isDisplayed)
+                .toList();
+        assertEquals(expectedCount, markers.size());
+        for (Label marker : markers) {
+            assertEquals("*", marker.getText());
+            assertEquals(Color.web("#B91C1C"), marker.getTextFill());
+        }
+        return markers;
+    }
+
+    private static boolean isDisplayed(Node control) {
+        for (Node node = control; node != null; node = node.getParent()) {
+            if (!node.isVisible()) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static void pressEnter(TextField field) {
@@ -317,6 +458,7 @@ class CheckoutUiIntegrationTest {
         private final ModuleRow customerWithoutPoints = new ModuleRow(UUID.randomUUID(),
                 List.of("Second customer", "0910000002", "", "", "0", ""));
         private int customerPoints = 1250;
+        private String customerBirthDate = "1992";
         private final SaleProduct product = new SaleProduct(UUID.randomUUID(), "SP01", "Nước muối 0,9%",
                 "box", false, BigDecimal.valueOf(25000), BigDecimal.valueOf(100),
                 List.of("Natri clorid 0,9%"), "8930000001009");
@@ -327,6 +469,7 @@ class CheckoutUiIntegrationTest {
                 "box", true, BigDecimal.valueOf(30000), BigDecimal.TEN, List.of(), "8930000003007");
         private SalePendingOrder pending;
         private String status;
+        private String saveError;
 
         @Override
         public List<ModuleRow> findAll(String moduleId) {
@@ -338,8 +481,15 @@ class CheckoutUiIntegrationTest {
         @Override
         public List<ModuleRow> findCustomersAvailableForSale() {
             return List.of(new ModuleRow(customerId,
-                    List.of("Customer", "0910000001", "", "", Integer.toString(customerPoints), "")),
+                    List.of("Customer", "0910000001", "", "", Integer.toString(customerPoints), customerBirthDate)),
                     customerWithoutPoints);
+        }
+
+        @Override
+        public ModuleRow updateCustomerFromSale(UUID id, List<String> values) {
+            assertEquals(customerId, id);
+            customerBirthDate = values.get(4);
+            return findCustomersAvailableForSale().getFirst();
         }
 
         @Override
@@ -363,6 +513,9 @@ class CheckoutUiIntegrationTest {
 
         @Override
         public SalePendingOrder createPendingSale(long userId, SaleOrderRequest request) {
+            if (saveError != null) {
+                throw new IllegalArgumentException(saveError);
+            }
             status = "PENDING";
             pending = new SalePendingOrder(UUID.randomUUID(), "TEST-ORDER", request, subtotal(request), 0);
             return pending;
