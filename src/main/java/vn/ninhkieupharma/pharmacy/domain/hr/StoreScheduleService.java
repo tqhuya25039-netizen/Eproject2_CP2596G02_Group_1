@@ -16,6 +16,30 @@ public final class StoreScheduleService extends AbstractFeatureModuleService {
         this.repository = repository;
     }
 
+    public void confirmScheduleWeek(java.util.UUID assignmentId) {
+        repository.confirmScheduleWeek(assignmentId);
+    }
+
+    public boolean canAdminConfirmScheduleWeek(java.util.UUID assignmentId) {
+        return repository.canAdminConfirmScheduleWeek(assignmentId);
+    }
+
+    public void confirmEmployeeSchedule(java.util.UUID assignmentId) {
+        repository.confirmEmployeeSchedule(assignmentId);
+    }
+
+    public boolean canConfirmEmployeeSchedule(java.util.UUID assignmentId) {
+        return repository.canConfirmEmployeeSchedule(assignmentId);
+    }
+
+    public List<String> findActiveScheduleEmployeeNames() {
+        return repository.findActiveStoreScheduleEmployeeNames();
+    }
+
+    public int createWeeklySchedule(java.time.LocalDate weekStart, List<String> employeeNames) {
+        return repository.createWeeklyStoreSchedule(weekStart, employeeNames);
+    }
+
     @Override
     public List<ModuleRow> findAll(ModuleDefinition module) {
         if (!module.id().equals("UC-06") || repository.supportsNativeReports()) {

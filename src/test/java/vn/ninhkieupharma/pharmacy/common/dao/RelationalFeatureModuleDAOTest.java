@@ -12,11 +12,11 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 
 class RelationalFeatureModuleDAOTest {
     private final RelationalFeatureModuleDAO dao = new RelationalFeatureModuleDAO();
@@ -83,13 +83,43 @@ class RelationalFeatureModuleDAOTest {
     }
 
     @Test
+    void weeklyStoreScheduleRequiresAnAdminMondayAndThreeEmployees() {
+        RelationalFeatureModuleDAO staffDAO = new RelationalFeatureModuleDAO(
+                new User(2, "staff_demo", "", UserRole.STAFF, true));
+        LocalDate weekStart = VietnamDate.today()
+                .with(java.time.temporal.TemporalAdjusters.nextOrSame(java.time.DayOfWeek.MONDAY));
+        List<String> employees = List.of("Nhân viên A", "Nhân viên B", "Nhân viên C");
+
+        assertThrows(SecurityException.class,
+                () -> staffDAO.createWeeklyStoreSchedule(weekStart, employees));
+        assertThrows(IllegalArgumentException.class,
+                () -> adminDao.createWeeklyStoreSchedule(weekStart.plusDays(1), employees));
+        assertThrows(IllegalArgumentException.class,
+                () -> adminDao.createWeeklyStoreSchedule(weekStart, List.of("Nhân viên A")));
+        assertThrows(IllegalArgumentException.class,
+                () -> adminDao.createWeeklyStoreSchedule(
+                        weekStart, List.of("Nhân viên A", "", "Nhân viên C")));
+    }
+
+    @Test
     void availabilityAndStoreScheduleRejectDatesOutsideTheVietnamSchedulingRange() {
-        assertThrows(IllegalArgumentException.class, () -> adminDao.create("UC-02",
-                List.of("Nguyễn Thị An", VietnamDate.today().minusDays(1).toString(),
-                        "08:00", "12:00", "")));
         assertThrows(IllegalArgumentException.class, () -> adminDao.create("UC-03",
                 List.of(VietnamDate.latestSchedulingDate().plusDays(1).toString(),
                         "Ca sáng", "Nguyễn Thị An", "PLANNED", "")));
+    }
+
+    @Test
+    void onlyStaffCanChangeTheirOwnAvailabilityByWeek() {
+        LocalDate weekStart = VietnamDate.today()
+                .with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY));
+        assertThrows(SecurityException.class,
+                () -> adminDao.createWeeklyAvailability(weekStart, List.of()));
+        assertThrows(SecurityException.class,
+                () -> adminDao.updateWeeklyAvailability(weekStart, List.of()));
+        assertThrows(SecurityException.class, () -> adminDao.deleteWeeklyAvailability(weekStart));
+        assertThrows(SecurityException.class, () -> adminDao.create("UC-02", List.of()));
+        assertThrows(SecurityException.class, () -> adminDao.update("UC-02", UUID.randomUUID(), List.of()));
+        assertThrows(SecurityException.class, () -> adminDao.delete("UC-02", UUID.randomUUID()));
     }
 
     @Test
@@ -212,6 +242,12 @@ class RelationalFeatureModuleDAOTest {
                 new InventoryWorkflowDAO.StocktakeRequest(1, LocalDate.now(), "", List.of())));
         assertThrows(IllegalArgumentException.class, () -> adminDao.recordInventoryLoss(
                 1, 1, InventoryWorkflowDAO.LossType.DAMAGED, BigDecimal.ZERO, ""));
+    }
+
+    @Test
+    void employeeAccountCreationRejectsAnExposedRoleField() {
+        assertThrows(IllegalArgumentException.class, () -> dao.create("UC-01",
+                List.of("NV-TEST", "Test Employee", "", "", "test_admin", "STAFF", "Test@12345")));
     }
 
     @Test

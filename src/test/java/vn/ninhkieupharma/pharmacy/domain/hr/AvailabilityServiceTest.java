@@ -24,10 +24,10 @@ class AvailabilityServiceTest {
         LocalDate today = VietnamDate.today();
 
         assertThrows(IllegalArgumentException.class, () -> service.createWeeklyAvailability(
-                "Nguyen Thi An", today.minusDays(1),
+                today.minusDays(1),
                 List.of(new AvailabilitySlot(today, LocalTime.of(8, 0), LocalTime.NOON, ""))));
         assertThrows(IllegalArgumentException.class, () -> service.createWeeklyAvailability(
-                "Nguyen Thi An", today,
+                today,
                 List.of(new AvailabilitySlot(today.plusYears(1).plusDays(1),
                         LocalTime.of(8, 0), LocalTime.NOON, ""))));
     }
@@ -64,12 +64,22 @@ class AvailabilityServiceTest {
             }
 
             @Override
-            public int createWeeklyAvailability(
-                    String employeeName, LocalDate weekStart, List<AvailabilitySlot> slots) {
-                assertEquals("Nguyen Thi An", employeeName);
+            public int createWeeklyAvailability(LocalDate weekStart, List<AvailabilitySlot> slots) {
                 receivedWeekStart.set(weekStart);
                 receivedSlots.set(slots);
                 return slots.size();
+            }
+
+            @Override
+            public int updateWeeklyAvailability(LocalDate weekStart, List<AvailabilitySlot> slots) {
+                receivedWeekStart.set(weekStart);
+                receivedSlots.set(slots);
+                return slots.size();
+            }
+
+            @Override
+            public void deleteWeeklyAvailability(LocalDate weekStart) {
+                receivedWeekStart.set(weekStart);
             }
         };
         LocalDate today = VietnamDate.today();
@@ -77,11 +87,26 @@ class AvailabilityServiceTest {
         List<AvailabilitySlot> slots = List.of(
                 new AvailabilitySlot(today, LocalTime.of(8, 0), LocalTime.NOON, ""));
 
-        int created = new AvailabilityService(repository).createWeeklyAvailability(
-                "  Nguyen Thi An  ", today, slots);
+        int created = new AvailabilityService(repository).createWeeklyAvailability(today, slots);
 
         assertEquals(1, created);
         assertEquals(monday, receivedWeekStart.get());
         assertEquals(slots, receivedSlots.get());
+
+        assertEquals(1, new AvailabilityService(repository).updateWeeklyAvailability(today, slots));
+        assertEquals(monday, receivedWeekStart.get());
+        new AvailabilityService(repository).deleteWeeklyAvailability(today);
+        assertEquals(monday, receivedWeekStart.get());
+    }
+
+    @Test
+    void rejectsAvailabilityOutsideTheSelectedWeek() {
+        LocalDate today = VietnamDate.today();
+        LocalDate monday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+        AvailabilityService service = new AvailabilityService(new InMemoryModuleRepository());
+
+        assertThrows(IllegalArgumentException.class, () -> service.createWeeklyAvailability(
+                today, List.of(new AvailabilitySlot(monday.plusDays(7),
+                        LocalTime.of(7, 0), LocalTime.NOON, ""))));
     }
 }

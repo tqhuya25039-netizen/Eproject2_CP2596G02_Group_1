@@ -9,7 +9,6 @@ import vn.ninhkieupharma.pharmacy.domain.sales.SalesReport;
 
 import java.time.LocalDate;
 import java.util.List;
-import java.util.Optional;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -31,8 +30,8 @@ class SalesAdministrationAccessTest {
         assertThrows(SecurityException.class, () -> dao.update("UC-18", PROMOTION_ID, List.of()));
         assertThrows(SecurityException.class, () -> dao.delete("UC-18", PROMOTION_ID));
         assertThrows(SecurityException.class, () -> dao.replaceAll("UC-18", List.of()));
-        assertThrows(SecurityException.class, () -> dao.deactivatePromotion(PROMOTION_ID, Optional.empty()));
-        assertThrows(SecurityException.class, () -> dao.deactivatePromotion(PROMOTION_ID, Optional.of(LocalDate.now())));
+        assertThrows(SecurityException.class, () -> dao.confirmPromotion(PROMOTION_ID));
+        assertThrows(SecurityException.class, () -> dao.disablePromotion(PROMOTION_ID));
         assertThrows(SecurityException.class, () -> dao.findAll("UC-19"));
         assertThrows(SecurityException.class, () -> dao.findCompletedSalesByDay(null, null));
         assertThrows(SecurityException.class, dao::findSalesReportOptions);

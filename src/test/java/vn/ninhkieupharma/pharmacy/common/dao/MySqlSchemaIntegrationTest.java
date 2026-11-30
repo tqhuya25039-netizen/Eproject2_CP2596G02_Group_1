@@ -80,7 +80,7 @@ class MySqlSchemaIntegrationTest {
                     .filter(module -> module.id().equals("UC-01")).findFirst().orElseThrow();
             var employees = new FeatureServices(repository).forModule(employeeModule);
             var employee = employees.create(employeeModule,
-                    List.of("NV-NEW", "New employee", "", "", "new_staff", "STAFF", password));
+                    List.of("NV-NEW", "New employee", "0900999988", "new.staff@example.com", "new_staff", password));
             User staff = authentication.authenticate("new_staff", password).orElseThrow();
             assertEquals(UserRole.STAFF, staff.role());
             assertEquals(employee.id().getLeastSignificantBits(), staff.id());

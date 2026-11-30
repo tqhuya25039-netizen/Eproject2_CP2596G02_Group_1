@@ -130,12 +130,24 @@ foreach ($key in $settings.Keys) {
     [Environment]::SetEnvironmentVariable($key, $settings[$key], 'Process')
 }
 
-if (-not (Get-Command mvn -ErrorAction SilentlyContinue)) {
-    throw 'Maven was not found. Install Maven 3.9+ and make sure mvn is on PATH.'
+$maven = (Get-Command mvn -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1).Source
+if (-not $maven -and $env:MAVEN_HOME) {
+    $configuredMaven = Join-Path $env:MAVEN_HOME 'bin\mvn.cmd'
+    if (Test-Path -LiteralPath $configuredMaven -PathType Leaf) {
+        $maven = $configuredMaven
+    }
+}
+if (-not $maven -and $env:ProgramFiles) {
+    $bundledMaven = Join-Path $env:ProgramFiles 'NetBeans*\netbeans\java\maven\bin\mvn.cmd'
+    $maven = (Get-Item -Path $bundledMaven -ErrorAction SilentlyContinue |
+        Sort-Object FullName -Descending | Select-Object -First 1).FullName
+}
+if (-not $maven) {
+    throw 'Maven was not found. Install Maven 3.9+ and add it to PATH or set MAVEN_HOME.'
 }
 
 Write-Host 'Starting Ninh Kieu Pharma...'
 Set-Location -LiteralPath $projectRoot
 # Rebuild all classes after an incomplete or stale build.
-& mvn clean javafx:run
+& $maven clean javafx:run
 exit $LASTEXITCODE

@@ -48,6 +48,10 @@ class AttendanceAssignmentMySqlIntegrationTest {
             assertThrows(IllegalArgumentException.class, () -> dao.create("UC-04", unassignedDate));
             var checkIn = List.of(employee, shiftName, "2026-11-28 08:00", "", "Check-in note");
             assertEquals(shift.id(), dao.create("UC-04", checkIn).id());
+            var staff = new RelationalFeatureModuleDAO(new User(1, "staff_demo", "", UserRole.STAFF, true));
+            var ownAttendance = staff.findAll("UC-04");
+            assertTrue(ownAttendance.stream().anyMatch(row -> row.id().equals(shift.id())));
+            assertTrue(ownAttendance.stream().allMatch(row -> row.values().get(0).equals(employee)));
             assertFalse(dao.findAll("UC-04").stream().anyMatch(row -> row.id().getLeastSignificantBits() == 91001));
             assertThrows(IllegalArgumentException.class, () -> dao.create("UC-04", checkIn));
             assertThrows(IllegalArgumentException.class, () -> dao.delete("UC-03", shift.id()));
@@ -65,7 +69,7 @@ class AttendanceAssignmentMySqlIntegrationTest {
             assertFalse(dao.findAll("UC-04").stream().anyMatch(row -> row.id().equals(shift.id())));
             var remainingShift = dao.findAll("UC-03").stream()
                     .filter(row -> row.id().equals(shift.id())).findFirst().orElseThrow();
-            assertEquals("COMPLETED", remainingShift.values().get(3));
+            assertEquals("Đã qua", remainingShift.values().get(3));
             assertEquals(shift.values().get(4), remainingShift.values().get(4));
             assertEquals(0, hoursBeforeAttendance.compareTo(workHours(dao, employee)));
         }

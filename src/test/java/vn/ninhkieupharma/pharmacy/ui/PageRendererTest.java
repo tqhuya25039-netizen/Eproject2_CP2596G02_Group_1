@@ -114,6 +114,17 @@ class PageRendererTest {
     }
 
     @Test
+    void availabilityDoesNotUseGenericEmployeeSelectionActions() {
+        assertFalse(PageRenderer.canWriteModule("UC-02", UserRole.ADMIN));
+        assertFalse(PageRenderer.canWriteModule("UC-02", UserRole.STAFF));
+        var availability = ModuleCatalog.MODULES.stream()
+                .filter(module -> module.id().equals("UC-02"))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(5, availability.columns().size());
+    }
+
+    @Test
     void onlyAdminsCanConfirmInventoryWorkflows() {
         for (String moduleId : List.of("UC-12", "UC-14")) {
             assertTrue(PageRenderer.canConfirmInventoryWorkflow(moduleId, UserRole.ADMIN));
@@ -173,19 +184,49 @@ class PageRendererTest {
     }
 
     @Test
-    void supplierCoverageExportLocalizesDependencyInTheActiveLanguage() {
-        ModuleRow row = new ModuleRow(UUID.randomUUID(),
-                List.of("2026-Q1", "Supplier A", "2", "50%", "Cao"));
+    void catalogReportsWriteCsvInTheActiveLanguage(@TempDir Path tempDir) throws Exception {
+        ModuleDefinition categoryReport = ModuleCatalog.MODULES.stream()
+                .filter(module -> module.id().equals("UC-10")).findFirst().orElseThrow();
+        ModuleDefinition supplierReport = ModuleCatalog.MODULES.stream()
+                .filter(module -> module.id().equals("UC-11")).findFirst().orElseThrow();
+        List<ModuleRow> categoryRows = List.of(
+                new ModuleRow(UUID.randomUUID(), List.of(
+                        "2026-Q4", "Thuoc khong ke don", "2 SP (1 dạng / 2 NCC)",
+                        "20.00%", "Có thể thay thế cơ bản")),
+                new ModuleRow(UUID.randomUUID(), List.of(
+                        "2026-Q4", "Thực phẩm bổ sung", "5 SP (3 dạng / 2 NCC)",
+                        "22,5%", "Nhiều lựa chọn thay thế")),
+                new ModuleRow(UUID.randomUUID(), List.of(
+                        "2026-Q4", "Cao", "1 SP (1 dạng / 1 NCC)",
+                        "7,5%", "Ít mặt hàng - Cần mở rộng")));
+        List<ModuleRow> supplierRows = List.of(new ModuleRow(UUID.randomUUID(),
+                List.of("2026-11", "Hậu Giang", "2", "50,5%", "Cao")));
+        Path categoryCsv = tempDir.resolve("category.csv");
+        Path supplierCsv = tempDir.resolve("supplier.csv");
         boolean originalLanguage = Localization.isEnglish();
         try {
             if (!Localization.isEnglish()) {
                 Localization.toggleLanguage();
             }
-            assertEquals("High", PageRenderer.supplierCoverageExportRows(List.of(row))
-                    .getFirst().values().get(4));
+            PageRenderer.writeCsvReport(categoryCsv, Localization.localize(categoryReport), categoryRows);
+            assertEquals(List.of(
+                    "\uFEFFQuarter,Category,Items (Forms / Suppliers),Share,Substitutability Assessment",
+                    "2026-Q4,Over-the-counter medicine,2 items (1 form / 2 suppliers),20.00%,Basic Substitutes Available",
+                    "2026-Q4,Supplements,5 items (3 forms / 2 suppliers),22.5%,Many Substitutes",
+                    "2026-Q4,Cao,1 item (1 form / 1 supplier),7.5%,Few Items - Expansion Recommended"),
+                    Files.readAllLines(categoryCsv));
+            PageRenderer.writeCsvReport(supplierCsv, Localization.localize(supplierReport), supplierRows);
+            assertEquals(List.of(
+                    "\uFEFFPeriod,Supplier,Item Count,Share,Dependency Level",
+                    "2026-11,Hậu Giang,2,50.5%,High"),
+                    Files.readAllLines(supplierCsv));
+
             Localization.toggleLanguage();
-            assertEquals("Cao", PageRenderer.supplierCoverageExportRows(List.of(row))
-                    .getFirst().values().get(4));
+            PageRenderer.writeCsvReport(categoryCsv, Localization.localize(categoryReport), categoryRows);
+            assertEquals("2026-Q4,Cao,1 SP (1 dạng / 1 NCC),\"7,5%\",Ít mặt hàng - Cần mở rộng",
+                    Files.readAllLines(categoryCsv).get(3));
+            PageRenderer.writeCsvReport(supplierCsv, Localization.localize(supplierReport), supplierRows);
+            assertEquals("2026-11,Hậu Giang,2,\"50,5%\",Cao", Files.readAllLines(supplierCsv).get(1));
         } finally {
             if (Localization.isEnglish() != originalLanguage) {
                 Localization.toggleLanguage();

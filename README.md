@@ -4,7 +4,7 @@
 
 ## Cài và chạy trên Windows
 
-1. Cài JDK 21 trở lên, Maven 3.9 trở lên và MySQL 8.0.16 trở lên. Kiểm tra `java -version` và `mvn -version` trong terminal.
+1. Cài JDK 21 trở lên, Maven 3.9 trở lên và MySQL 8.0.16 trở lên. Kiểm tra `java -version` và `mvn -version` trong terminal. Trình chạy cũng nhận Maven qua `MAVEN_HOME` hoặc bản đi kèm NetBeans trong Program Files.
 2. Khởi động MySQL. Với database mới, chỉ cần nhập [`environment/01_schema_nkp_db.sql`](environment/01_schema_nkp_db.sql) bằng MySQL Workbench, phpMyAdmin hoặc công cụ MySQL bạn đang dùng. File tạo database `nkp_db` với schema mới nhất và dữ liệu mẫu.
 3. Mở PowerShell ở thư mục gốc dự án và chạy `.\environment\run.bat`. Khi được hỏi, nhập thông tin kết nối MySQL và đặt mật khẩu ban đầu cho `admin_demo`. Script gợi ý máy chủ `127.0.0.1`, cổng `3306`, database `nkp_db` và tài khoản MySQL `root`.
 4. Đăng nhập bằng `admin_demo` và mật khẩu vừa đặt. Để thử vai trò nhân viên, mở **Nhân viên & tài khoản (UC-01)** và tạo tài khoản `STAFF`.

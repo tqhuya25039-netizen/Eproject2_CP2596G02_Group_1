@@ -391,10 +391,6 @@
     -fx-alignment: top-left;
 }
 
-.report-filter-error {
-    -fx-text-fill: #B91C1C;
-}
-
 .report-note {
     -fx-text-fill: #475569;
 }
@@ -601,9 +597,9 @@
     -fx-font-size: 12px;
 }
 
-.checkout-product-unavailable,
-.checkout-product-unavailable .checkout-product-meta {
-    -fx-text-fill: #92400E;
+.checkout-product-meta.checkout-product-unavailable {
+    -fx-text-fill: #B91C1C;
+    -fx-font-weight: bold;
 }
 
 .checkout-cart {
