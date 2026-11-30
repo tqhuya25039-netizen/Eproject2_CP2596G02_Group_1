@@ -8,6 +8,7 @@ import javafx.geometry.Pos;
 import javafx.collections.FXCollections;
 import javafx.scene.Node;
 import javafx.scene.Parent;
+import javafx.scene.control.Alert;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
@@ -22,6 +23,7 @@ import javafx.stage.Stage;
 import vn.ninhkieupharma.pharmacy.NinhKieuPharmaApp;
 import vn.ninhkieupharma.pharmacy.ui.LoginController;
 import vn.ninhkieupharma.pharmacy.common.auth.AuthenticationService;
+import vn.ninhkieupharma.pharmacy.common.dao.DataAccessException;
 import vn.ninhkieupharma.pharmacy.common.model.ModuleRow;
 import vn.ninhkieupharma.pharmacy.common.service.FeatureServices;
 import vn.ninhkieupharma.pharmacy.common.service.ExchangeRateService;
@@ -191,12 +193,21 @@ public class MainController {
             showAccessDenied();
             return;
         }
+        ModuleDefinition localizedModule = Localization.localize(module);
+        PageRenderer renderer = new PageRenderer(
+                featureServices, exchangeRateService, authenticatedUserId, role);
+        Node page;
+        try {
+            page = renderer.render(localizedModule);
+        } catch (DataAccessException exception) {
+            showPageLoadError(exception);
+            return;
+        }
         selectedModuleId = module.id();
         setSelected(button);
-        ModuleDefinition localizedModule = Localization.localize(module);
         breadcrumbLabel.setText(localizedModule.title());
-        activePageRenderer = new PageRenderer(featureServices, exchangeRateService, authenticatedUserId, role);
-        contentHost.getChildren().setAll(scrollable(activePageRenderer.render(localizedModule)));
+        activePageRenderer = renderer;
+        contentHost.getChildren().setAll(scrollable(page));
     }
 
     private void showDashboard() {
@@ -365,6 +376,18 @@ public class MainController {
         alert.setHeaderText(Localization.text("Chức năng này chỉ dành cho quản trị viên."));
         alert.setContentText(Localization.text(
                 "Hãy liên hệ quản trị viên nếu bạn cần được cấp thêm quyền."));
+        alert.showAndWait();
+    }
+
+    private void showPageLoadError(DataAccessException exception) {
+        Alert alert = new Alert(Alert.AlertType.ERROR);
+        alert.setTitle(Localization.text("Không thể mở trang"));
+        alert.setHeaderText(Localization.text("Không thể tải dữ liệu của trang này."));
+        Throwable cause = exception.getCause();
+        String details = cause == null ? null : cause.getMessage();
+        alert.setContentText(details == null || details.isBlank()
+                ? exception.getMessage()
+                : exception.getMessage() + "\n" + details);
         alert.showAndWait();
     }
 

@@ -114,6 +114,17 @@ class PageRendererTest {
     }
 
     @Test
+    void availabilityDoesNotUseGenericEmployeeSelectionActions() {
+        assertFalse(PageRenderer.canWriteModule("UC-02", UserRole.ADMIN));
+        assertFalse(PageRenderer.canWriteModule("UC-02", UserRole.STAFF));
+        var availability = ModuleCatalog.MODULES.stream()
+                .filter(module -> module.id().equals("UC-02"))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(5, availability.columns().size());
+    }
+
+    @Test
     void onlyAdminsCanConfirmInventoryWorkflows() {
         for (String moduleId : List.of("UC-12", "UC-14")) {
             assertTrue(PageRenderer.canConfirmInventoryWorkflow(moduleId, UserRole.ADMIN));

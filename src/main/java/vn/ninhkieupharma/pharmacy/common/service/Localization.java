@@ -415,6 +415,8 @@ public final class Localization {
                 "Ít mặt hàng", "Few Items", "Cao", "High",
                 "Trung bình", "Medium", "Thấp", "Low", "Đã nhận", "Received",
                 "Chưa xác nhận", "Pending confirmation", "Đã xác nhận", "Confirmed",
+                "Chờ", "Pending", "Đã qua", "Past",
+                "Xác nhận lịch của tôi", "Acknowledge My Schedule",
                 "Tất cả trạng thái", "All statuses", "Xác nhận phiếu", "Confirm Receipt",
                 "Sửa phiếu", "Edit Receipt", "Xóa phiếu", "Delete Receipt",
                 "Hủy phiếu", "Cancel Receipt",

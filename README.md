@@ -9,7 +9,7 @@
 3. Mở PowerShell ở thư mục gốc dự án và chạy `.\environment\run.bat`. Khi được hỏi, nhập thông tin kết nối MySQL và đặt mật khẩu ban đầu cho `admin_demo`. Script gợi ý máy chủ `127.0.0.1`, cổng `3306`, database `nkp_db` và tài khoản MySQL `root`.
 4. Đăng nhập bằng `admin_demo` và mật khẩu vừa đặt. Để thử vai trò nhân viên, mở **Nhân viên & tài khoản (UC-01)** và tạo tài khoản `STAFF`.
 
-Các script nâng cấp database cũ nằm trong [`environment/migrations`](environment/migrations). Nếu ứng dụng báo thiếu các cột chấm công của `schedule_assignments`, hãy sao lưu database, chọn database theo `PHARMACY_DB_NAME` trong MySQL Workbench, rồi chạy [`02_migrate_attendance.sql`](environment/migrations/02_migrate_attendance.sql) một lần.
+[`environment/01_schema_nkp_db.sql`](environment/01_schema_nkp_db.sql) là nguồn schema duy nhất; dự án không dùng script migration. Với database cũ, hãy sao lưu dữ liệu rồi tạo database mới từ file schema chính và chọn tên database đó trong `.\environment\run.bat /setup`. Không nhập file schema vào database đang có dữ liệu.
 
 Script lưu cấu hình trên máy vào `environment/.env`. Git bỏ qua file này. Chạy `.\environment\run.bat /setup` để đổi cấu hình.
 

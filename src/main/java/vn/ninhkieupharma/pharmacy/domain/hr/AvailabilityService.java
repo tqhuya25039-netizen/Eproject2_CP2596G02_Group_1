@@ -25,26 +25,42 @@ public final class AvailabilityService extends SingleModuleService {
         return repository.findCurrentEmployeeName();
     }
 
-    public int createWeeklyAvailability(
-            String employeeName, LocalDate dateInWeek, List<AvailabilitySlot> slots) {
-        if (employeeName == null || employeeName.isBlank()) {
-            throw new IllegalArgumentException("Vui lòng chọn nhân viên.");
-        }
-        if (dateInWeek == null) {
-            throw new IllegalArgumentException("Vui lòng chọn một ngày trong tuần.");
-        }
-        VietnamDate.requireSchedulingDate(dateInWeek, "Ngày đã chọn");
+    public int createWeeklyAvailability(LocalDate dateInWeek, List<AvailabilitySlot> slots) {
+        LocalDate weekStart = validateWeek(dateInWeek, slots);
+        return repository.createWeeklyAvailability(weekStart, List.copyOf(slots));
+    }
+
+    public int updateWeeklyAvailability(LocalDate dateInWeek, List<AvailabilitySlot> slots) {
+        LocalDate weekStart = validateWeek(dateInWeek, slots);
+        return repository.updateWeeklyAvailability(weekStart, List.copyOf(slots));
+    }
+
+    public void deleteWeeklyAvailability(LocalDate dateInWeek) {
+        repository.deleteWeeklyAvailability(weekStart(dateInWeek));
+    }
+
+    private LocalDate validateWeek(LocalDate dateInWeek, List<AvailabilitySlot> slots) {
+        LocalDate weekStart = weekStart(dateInWeek);
+        VietnamDate.requireSchedulingDate(dateInWeek, "Ngày đại diện");
         if (slots == null || slots.isEmpty()) {
-            throw new IllegalArgumentException("Vui lòng chọn ít nhất một ngày khả dụng.");
+            throw new IllegalArgumentException("Vui lòng chọn ít nhất một ca khả dụng.");
         }
         for (AvailabilitySlot slot : slots) {
             if (slot == null) {
-                throw new IllegalArgumentException("Ngày khả dụng không hợp lệ.");
+                throw new IllegalArgumentException("Ca khả dụng không hợp lệ.");
             }
             VietnamDate.requireSchedulingDate(slot.date(), "Ngày khả dụng");
+            if (slot.date().isBefore(weekStart) || slot.date().isAfter(weekStart.plusDays(6))) {
+                throw new IllegalArgumentException("Các ca phải nằm trong tuần đã chọn.");
+            }
         }
-        LocalDate weekStart = dateInWeek.with(
-                TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
-        return repository.createWeeklyAvailability(employeeName.trim(), weekStart, List.copyOf(slots));
+        return weekStart;
+    }
+
+    private LocalDate weekStart(LocalDate dateInWeek) {
+        if (dateInWeek == null) {
+            throw new IllegalArgumentException("Vui lòng chọn một ngày bất kỳ trong tuần.");
+        }
+        return dateInWeek.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
     }
 }

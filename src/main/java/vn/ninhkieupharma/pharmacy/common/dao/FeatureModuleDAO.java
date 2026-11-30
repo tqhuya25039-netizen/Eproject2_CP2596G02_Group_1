@@ -38,6 +38,18 @@ public interface FeatureModuleDAO {
         throw new UnsupportedOperationException("Schedule confirmation is not available.");
     }
 
+    default boolean canAdminConfirmScheduleWeek(UUID assignmentId) {
+        return false;
+    }
+
+    default void confirmEmployeeSchedule(UUID assignmentId) {
+        throw new UnsupportedOperationException("Employee schedule confirmation is not available.");
+    }
+
+    default boolean canConfirmEmployeeSchedule(UUID assignmentId) {
+        return false;
+    }
+
     default ModuleRow clockIn() {
         throw new UnsupportedOperationException("Clock-in is not available.");
     }
@@ -186,9 +198,16 @@ public interface FeatureModuleDAO {
         throw new UnsupportedOperationException("Current employee lookup is not available.");
     }
 
-    default int createWeeklyAvailability(
-            String employeeName, LocalDate weekStart, List<AvailabilitySlot> slots) {
+    default int createWeeklyAvailability(LocalDate weekStart, List<AvailabilitySlot> slots) {
         throw new UnsupportedOperationException("Weekly availability is not available.");
+    }
+
+    default int updateWeeklyAvailability(LocalDate weekStart, List<AvailabilitySlot> slots) {
+        throw new UnsupportedOperationException("Weekly availability editing is not available.");
+    }
+
+    default void deleteWeeklyAvailability(LocalDate weekStart) {
+        throw new UnsupportedOperationException("Weekly availability deletion is not available.");
     }
 
     /** Returns completed sales totals by day. Omit both bounds to include all dates. */

@@ -209,6 +209,14 @@ public class PageRenderer {
             FilteredList<ModuleRow> filteredRows) {
     }
 
+    private record AvailabilityShift(String name, LocalTime start, LocalTime end) {
+    }
+
+    private static final List<AvailabilityShift> AVAILABILITY_SHIFTS = List.of(
+            new AvailabilityShift("Ca sáng", LocalTime.of(7, 0), LocalTime.NOON),
+            new AvailabilityShift("Ca chiều", LocalTime.of(13, 0), LocalTime.of(17, 0)),
+            new AvailabilityShift("Ca tối", LocalTime.of(17, 0), LocalTime.of(22, 0)));
+
     private record ProductCard(DemoData.Product product, Node node, Button addButton) {
     }
 
@@ -718,39 +726,51 @@ public class PageRenderer {
             actions.getChildren().addAll(
                     stocktakeButton, confirmButton, editButton, cancelStocktakeButton, detailsButton);
         } else if ("UC-02".equals(module.id()) && userRole == UserRole.STAFF) {
-            {
-                Button registerButton = new Button(Localization.text("Đăng ký lịch tuần"));
-                registerButton.getStyleClass().add("button-primary");
-                registerButton.setOnAction(event -> createWeeklyAvailabilityDialog(
-                        module, (AvailabilityService) featureService, featureService, renderedTable));
-                Button editButton = new Button(Localization.text("Chỉnh sửa"));
-                editButton.getStyleClass().add("button-secondary");
-                editButton.disableProperty().bind(
-                        renderedTable.table().getSelectionModel().selectedItemProperty().isNull());
-                editButton.setOnAction(event -> {
-                    ModuleRow selected = renderedTable.table().getSelectionModel().getSelectedItem();
-                    if (selected != null) {
-                        editRow(module, featureService, selected)
-                                .ifPresent(values -> runMutation(
-                                        () -> featureService.update(module, selected.id(), values),
-                                        () -> refreshRows(renderedTable, featureService, module)));
-                    }
-                });
-                actions.getChildren().addAll(registerButton, editButton);
+            AvailabilityService availabilityService = (AvailabilityService) featureService;
+            Button registerButton = new Button(Localization.text("Đăng ký lịch tuần"));
+            registerButton.getStyleClass().add("button-primary");
+            registerButton.setOnAction(event -> createWeeklyAvailabilityDialog(
+                    module, availabilityService, featureService, renderedTable));
 
-                Button deleteButton = new Button(Localization.text("Xóa"));
-                deleteButton.getStyleClass().add("button-secondary");
-                deleteButton.disableProperty().bind(
-                        renderedTable.table().getSelectionModel().selectedItemProperty().isNull());
-                deleteButton.setOnAction(event -> {
-                    ModuleRow selected = renderedTable.table().getSelectionModel().getSelectedItem();
-                    if (selected != null && confirmDelete(module)) {
-                        runMutation(() -> featureService.delete(module, selected.id()),
+            Button editButton = new Button(Localization.text("Chỉnh sửa tuần"));
+            editButton.getStyleClass().add("button-secondary");
+            Button deleteButton = new Button(Localization.text("Xóa tuần"));
+            deleteButton.getStyleClass().add("button-secondary");
+            Runnable updateAvailabilityActions = () -> {
+                ModuleRow selected = renderedTable.table().getSelectionModel().getSelectedItem();
+                if (selected == null) {
+                    editButton.setDisable(true);
+                    deleteButton.setDisable(true);
+                    return;
+                }
+                LocalDate weekStart = selectedAvailabilityWeekStart(selected);
+                boolean weekEnded = weekStart.plusDays(6).isBefore(VietnamDate.today());
+                editButton.setDisable(weekEnded);
+                deleteButton.setDisable(weekEnded);
+            };
+            renderedTable.table().getSelectionModel().selectedItemProperty()
+                    .addListener((observable, oldValue, newValue) -> updateAvailabilityActions.run());
+            updateAvailabilityActions.run();
+
+            editButton.setOnAction(event -> {
+                ModuleRow selected = renderedTable.table().getSelectionModel().getSelectedItem();
+                if (selected != null) {
+                    createWeeklyAvailabilityDialog(
+                            module, availabilityService, featureService, renderedTable, selected);
+                }
+            });
+            deleteButton.setOnAction(event -> {
+                ModuleRow selected = renderedTable.table().getSelectionModel().getSelectedItem();
+                if (selected != null) {
+                    LocalDate weekDate = LocalDate.parse(selected.values().get(1));
+                    if (confirmDeleteAvailabilityWeek(selectedAvailabilityWeekStart(selected))) {
+                        runMutation(
+                                () -> availabilityService.deleteWeeklyAvailability(weekDate),
                                 () -> refreshRows(renderedTable, featureService, module));
                     }
-                });
-                actions.getChildren().add(deleteButton);
-            }
+                }
+            });
+            actions.getChildren().addAll(registerButton, editButton, deleteButton);
         } else if ("UC-03".equals(module.id())) {
             if (userRole == UserRole.ADMIN) {
                 Button addButton = new Button(module.actionLabel());
@@ -769,9 +789,18 @@ public class PageRenderer {
                 Runnable updateScheduleActions = () -> {
                     ModuleRow selected = renderedTable.table().getSelectionModel().getSelectedItem();
                     boolean waiting = selected != null
-                            && ("PLANNED".equalsIgnoreCase(selected.values().get(3))
-                            || "CHỜ".equalsIgnoreCase(selected.values().get(3)));
-                    confirmButton.setDisable(!waiting);
+                            && isWaitingStoreSchedule(selected);
+                    boolean canConfirm = false;
+                    if (waiting) {
+                        try {
+                            canConfirm = ((StoreScheduleService) featureService)
+                                    .canAdminConfirmScheduleWeek(selected.id());
+                        } catch (IllegalArgumentException | SecurityException | DataAccessException exception) {
+                            showInformation(Localization.text("Không thể kiểm tra lịch"),
+                                    Localization.text(exception.getMessage()));
+                        }
+                    }
+                    confirmButton.setDisable(!canConfirm);
                     editButton.setDisable(!waiting);
                     deleteButton.setDisable(!waiting);
                 };
@@ -803,6 +832,38 @@ public class PageRenderer {
                     }
                 });
                 actions.getChildren().addAll(addButton, confirmButton, editButton, deleteButton);
+            } else if (userRole == UserRole.STAFF) {
+                Button confirmMyScheduleButton = new Button(Localization.text("Xác nhận lịch của tôi"));
+                confirmMyScheduleButton.getStyleClass().add("button-primary");
+                Runnable updateEmployeeConfirmationAction = () -> {
+                    ModuleRow selected = renderedTable.table().getSelectionModel().getSelectedItem();
+                    boolean waiting = selected != null && isWaitingStoreSchedule(selected);
+                    boolean canConfirm = false;
+                    if (waiting) {
+                        try {
+                            canConfirm = ((StoreScheduleService) featureService)
+                                    .canConfirmEmployeeSchedule(selected.id());
+                        } catch (IllegalArgumentException | SecurityException | DataAccessException exception) {
+                            showInformation(Localization.text("Không thể kiểm tra lịch"),
+                                    Localization.text(exception.getMessage()));
+                        }
+                    }
+                    confirmMyScheduleButton.setDisable(!canConfirm);
+                };
+                renderedTable.table().getSelectionModel().selectedItemProperty()
+                        .addListener((observable, oldValue, newValue) ->
+                                updateEmployeeConfirmationAction.run());
+                updateEmployeeConfirmationAction.run();
+                confirmMyScheduleButton.setOnAction(event -> {
+                    ModuleRow selected = renderedTable.table().getSelectionModel().getSelectedItem();
+                    if (selected != null) {
+                        runMutation(
+                                () -> ((StoreScheduleService) featureService)
+                                        .confirmEmployeeSchedule(selected.id()),
+                                () -> refreshRows(renderedTable, featureService, module));
+                    }
+                });
+                actions.getChildren().add(confirmMyScheduleButton);
             }
         } else if ("UC-04".equals(module.id()) && userRole == UserRole.STAFF) {
             Button clockInButton = new Button(Localization.text("Chấm công vào"));
@@ -993,6 +1054,8 @@ public class PageRenderer {
                     ? "Nhân viên lưu đơn Pending để có thể sửa/hủy; tồn kho và điểm chỉ cập nhật khi hoàn tất."
                     : "UC-17".equals(module.id())
                             ? "Quản trị viên chỉ xem hóa đơn và chi tiết; thao tác bán hàng dành cho nhân viên."
+                    : "UC-02".equals(module.id())
+                            ? "Nhân viên chỉ đăng ký và quản lý lịch khả dụng của chính mình theo từng tuần."
                     : canWriteModule(module.id(), userRole)
                             ? "Dữ liệu được đọc và ghi theo các bảng trong schema MySQL đã cung cấp."
                             : isWritableModule(module.id())
@@ -1018,6 +1081,12 @@ public class PageRenderer {
             }
         }
         return page;
+    }
+
+    private boolean isWaitingStoreSchedule(ModuleRow row) {
+        return row.values().size() > 3
+                && ("Chờ".equalsIgnoreCase(row.values().get(3))
+                || "PLANNED".equalsIgnoreCase(row.values().get(3)));
     }
 
     private Node configurePromotionActions(
@@ -1119,31 +1188,65 @@ public class PageRenderer {
             AvailabilityService availabilityService,
             FeatureModuleService featureService,
             RenderedTable renderedTable) {
+        createWeeklyAvailabilityDialog(
+                module, availabilityService, featureService, renderedTable, null, List.of());
+    }
+
+    private void createWeeklyAvailabilityDialog(
+            ModuleDefinition module,
+            AvailabilityService availabilityService,
+            FeatureModuleService featureService,
+            RenderedTable renderedTable,
+            ModuleRow selected) {
+        LocalDate selectedDate = LocalDate.parse(selected.values().get(1));
+        LocalDate weekStart = selectedDate.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+        LocalDate today = VietnamDate.today();
+        if (weekStart.plusDays(6).isBefore(today)) {
+            showInformation(
+                    Localization.text("Không thể chỉnh sửa lịch"),
+                    Localization.text("Chỉ có thể chỉnh sửa tuần hiện tại hoặc tuần sắp tới."));
+            return;
+        }
+        createWeeklyAvailabilityDialog(
+                module, availabilityService, featureService, renderedTable, selectedDate,
+                availabilityRowsForWeek(renderedTable, weekStart));
+    }
+
+    private void createWeeklyAvailabilityDialog(
+            ModuleDefinition module,
+            AvailabilityService availabilityService,
+            FeatureModuleService featureService,
+            RenderedTable renderedTable,
+            LocalDate editingDate,
+            List<ModuleRow> existingRows) {
+        boolean editing = editingDate != null;
+        LocalDate today = VietnamDate.today();
+        LocalDate initialDate = editing && editingDate.isBefore(today) ? today
+                : editing ? editingDate : today;
+        LocalDate initialWeekStart = initialDate.with(
+                TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+
         Dialog<ButtonType> dialog = new Dialog<>();
-        dialog.setTitle(Localization.text(module.actionLabel()));
+        dialog.setTitle(Localization.text(editing ? "Chỉnh sửa lịch tuần" : module.actionLabel()));
         dialog.setHeaderText(Localization.text(module.title()));
         dialog.initModality(Modality.APPLICATION_MODAL);
         dialog.getDialogPane().getButtonTypes().addAll(ButtonType.CANCEL, ButtonType.OK);
         dialog.getDialogPane().getStyleClass().add("form-dialog");
 
-        ComboBox<String> employee = new ComboBox<>();
-        employee.getItems().setAll(availabilityService.findActiveEmployeeNames());
-        employee.setPromptText(Localization.text("Chọn nhân viên"));
+        TextField employee = new TextField();
+        employee.setEditable(false);
         employee.setMaxWidth(Double.MAX_VALUE);
-        if (userRole == UserRole.STAFF) {
-            try {
-                employee.setValue(availabilityService.findCurrentEmployeeName());
-                employee.setDisable(true);
-            } catch (IllegalArgumentException | IllegalStateException | SecurityException
-                     | DataAccessException exception) {
-                showInformation(Localization.text("Không thể xác định nhân viên"),
-                        Localization.text(exception.getMessage()));
-                return;
-            }
+        try {
+            employee.setText(availabilityService.findCurrentEmployeeName());
+        } catch (IllegalArgumentException | IllegalStateException | SecurityException
+                 | DataAccessException exception) {
+            showInformation(Localization.text("Không thể xác định nhân viên"),
+                    Localization.text(exception.getMessage()));
+            return;
         }
 
-        LocalDate today = VietnamDate.today();
-        DatePicker weekDate = schedulingDatePicker(today);
+        DatePicker weekDate = schedulingDatePicker(initialDate);
+        weekDate.setDisable(editing);
         Label weekRange = new Label();
         weekRange.getStyleClass().add("helper-text");
         Runnable updateWeekRange = () -> {
@@ -1159,63 +1262,86 @@ public class PageRenderer {
                     + start.format(VIETNAMESE_DATE_FORMAT) + " – "
                     + end.format(VIETNAMESE_DATE_FORMAT));
         };
-        String[] dayNames = {
-                "Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"
-        };
-        List<CheckBox> availableDays = new ArrayList<>();
-        List<TextField> startTimes = new ArrayList<>();
-        List<TextField> endTimes = new ArrayList<>();
+        String[] dayNames = {"Thứ Hai", "Thứ Ba", "Thứ Tư", "Thứ Năm", "Thứ Sáu", "Thứ Bảy", "Chủ Nhật"};
+        List<Label> dayLabels = new ArrayList<>();
+        List<List<CheckBox>> shiftSelections = new ArrayList<>();
         GridPane availabilityGrid = new GridPane();
         availabilityGrid.setHgap(12);
-        availabilityGrid.setVgap(8);
-        Label startHeading = new Label(Localization.text("Giờ bắt đầu"));
-        Label endHeading = new Label(Localization.text("Giờ kết thúc"));
-        availabilityGrid.add(startHeading, 1, 0);
-        availabilityGrid.add(endHeading, 2, 0);
-        for (int day = 0; day < dayNames.length; day++) {
-            CheckBox available = new CheckBox(Localization.text(dayNames[day]));
-            TextField start = new TextField("08:00");
-            TextField end = new TextField("17:00");
-            start.setPrefColumnCount(6);
-            end.setPrefColumnCount(6);
-            availableDays.add(available);
-            startTimes.add(start);
-            endTimes.add(end);
-            availabilityGrid.add(available, 0, day + 1);
-            availabilityGrid.add(start, 1, day + 1);
-            availabilityGrid.add(end, 2, day + 1);
+        availabilityGrid.setVgap(10);
+        availabilityGrid.add(new Label(Localization.text("Ngày")), 0, 0);
+        for (int shift = 0; shift < AVAILABILITY_SHIFTS.size(); shift++) {
+            AvailabilityShift availabilityShift = AVAILABILITY_SHIFTS.get(shift);
+            Label heading = new Label(Localization.text(availabilityShift.name()) + "\n"
+                    + availabilityShift.start() + "–" + availabilityShift.end());
+            heading.setWrapText(true);
+            availabilityGrid.add(heading, shift + 1, 0);
         }
-        Runnable updateAvailableDays = () -> {
+        for (int day = 0; day < dayNames.length; day++) {
+            Label dayLabel = new Label();
+            dayLabels.add(dayLabel);
+            availabilityGrid.add(dayLabel, 0, day + 1);
+            List<CheckBox> daySelections = new ArrayList<>();
+            for (int shift = 0; shift < AVAILABILITY_SHIFTS.size(); shift++) {
+                CheckBox selection = new CheckBox();
+                selection.setAccessibleText(Localization.text(dayNames[day]) + " "
+                        + Localization.text(AVAILABILITY_SHIFTS.get(shift).name()));
+                daySelections.add(selection);
+                availabilityGrid.add(selection, shift + 1, day + 1);
+            }
+            shiftSelections.add(daySelections);
+        }
+        for (ModuleRow existing : existingRows) {
+            if (existing.values().size() < 6) {
+                continue;
+            }
+            LocalDate availableDate = LocalDate.parse(existing.values().get(1));
+            int day = (int) (availableDate.toEpochDay() - initialWeekStart.toEpochDay());
+            if (day < 0 || day >= shiftSelections.size()) {
+                continue;
+            }
+            LocalTime start = LocalTime.parse(existing.values().get(2));
+            LocalTime end = LocalTime.parse(existing.values().get(3));
+            for (int shift = 0; shift < AVAILABILITY_SHIFTS.size(); shift++) {
+                AvailabilityShift shiftDefinition = AVAILABILITY_SHIFTS.get(shift);
+                if (!start.isAfter(shiftDefinition.start()) && !end.isBefore(shiftDefinition.end())) {
+                    shiftSelections.get(day).get(shift).setSelected(true);
+                }
+            }
+        }
+
+        Runnable updateWeekGrid = () -> {
             LocalDate selectedDate = weekDate.getValue();
             if (selectedDate == null) {
-                availableDays.forEach(day -> {
-                    day.setSelected(false);
-                    day.setDisable(true);
-                });
                 return;
             }
-            LocalDate weekStart = selectedDate.with(
+            LocalDate selectedWeekStart = selectedDate.with(
                     TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
-            for (int day = 0; day < availableDays.size(); day++) {
-                CheckBox available = availableDays.get(day);
-                boolean allowed = VietnamDate.isSchedulingDateAllowed(weekStart.plusDays(day));
-                available.setDisable(!allowed);
-                if (!allowed) {
-                    available.setSelected(false);
+            for (int day = 0; day < shiftSelections.size(); day++) {
+                LocalDate dayDate = selectedWeekStart.plusDays(day);
+                dayLabels.get(day).setText(Localization.text(dayNames[day]) + " "
+                        + dayDate.format(DateTimeFormatter.ofPattern("dd/MM")));
+                boolean allowed = VietnamDate.isSchedulingDateAllowed(dayDate);
+                for (CheckBox selection : shiftSelections.get(day)) {
+                    selection.setDisable(!allowed);
+                    if (!allowed && !editing) {
+                        selection.setSelected(false);
+                    }
                 }
             }
         };
         weekDate.valueProperty().addListener((observable, oldValue, newValue) -> {
             updateWeekRange.run();
-            updateAvailableDays.run();
+            updateWeekGrid.run();
         });
         updateWeekRange.run();
-        updateAvailableDays.run();
+        updateWeekGrid.run();
 
         TextField note = new TextField();
-        note.setPromptText(Localization.text("Ghi chú chung cho các ngày"));
+        note.setPromptText(Localization.text("Ghi chú chung cho các ca"));
+        existingRows.stream().map(row -> row.values().get(4))
+                .filter(value -> !value.isBlank()).findFirst().ifPresent(note::setText);
         Label guidance = new Label(Localization.text(
-                "Chọn ngày khả dụng, nhập giờ bắt đầu và giờ kết thúc. Chỉ lưu thời gian nhân viên có thể làm, không tạo ca phân công cửa hàng."));
+                "Chọn bất kỳ ngày nào trong tuần làm ngày đại diện, sau đó đánh dấu các ca khả dụng của từng ngày."));
         guidance.setWrapText(true);
         guidance.getStyleClass().add("helper-text");
         GridPane fields = new GridPane();
@@ -1224,7 +1350,7 @@ public class PageRenderer {
         fields.setPadding(new Insets(12, 0, 8, 0));
         fields.add(new Label(Localization.text("Nhân viên")), 0, 0);
         fields.add(employee, 1, 0);
-        fields.add(new Label(Localization.text("Tuần bắt đầu")), 0, 1);
+        fields.add(new Label(Localization.text("Ngày đại diện tuần")), 0, 1);
         fields.add(weekDate, 1, 1);
         fields.add(weekRange, 1, 2);
         fields.add(availabilityGrid, 0, 3, 2, 1);
@@ -1233,7 +1359,7 @@ public class PageRenderer {
         GridPane.setHgrow(weekDate, Priority.ALWAYS);
         VBox content = new VBox(12, fields, guidance);
         dialog.getDialogPane().setContent(content);
-        dialog.getDialogPane().setPrefWidth(640);
+        dialog.getDialogPane().setPrefWidth(760);
         dialog.setResultConverter(button -> button == ButtonType.OK ? ButtonType.OK : null);
 
         if (dialog.showAndWait().filter(ButtonType.OK::equals).isEmpty()) {
@@ -1246,43 +1372,60 @@ public class PageRenderer {
                     Localization.text("Chọn ngày từ hôm nay đến hết một năm tới."));
             return;
         }
-        if (employee.getValue() == null || employee.getValue().isBlank()) {
-            showInformation(
-                    Localization.text("Không thể đăng ký khả dụng"),
-                    Localization.text("Vui lòng chọn nhân viên."));
-            return;
-        }
         LocalDate weekStart = selectedDate.with(
                 TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
         List<AvailabilitySlot> slots = new ArrayList<>();
-        for (int day = 0; day < availableDays.size(); day++) {
-            if (!availableDays.get(day).isSelected()) {
-                continue;
-            }
-            try {
-                slots.add(new AvailabilitySlot(
-                        weekStart.plusDays(day),
-                        LocalTime.parse(startTimes.get(day).getText().trim(), TIME_INPUT_FORMAT),
-                        LocalTime.parse(endTimes.get(day).getText().trim(), TIME_INPUT_FORMAT),
-                        note.getText().trim()));
-            } catch (DateTimeParseException | IllegalArgumentException exception) {
-                showInformation(
-                        Localization.text("Không thể đăng ký khả dụng"),
-                        Localization.text("Giờ phải theo định dạng H:mm; giờ bắt đầu phải sớm hơn giờ kết thúc."));
-                return;
+        for (int day = 0; day < shiftSelections.size(); day++) {
+            for (int shift = 0; shift < AVAILABILITY_SHIFTS.size(); shift++) {
+                CheckBox selection = shiftSelections.get(day).get(shift);
+                if (selection.isSelected() && !selection.isDisabled()) {
+                    AvailabilityShift shiftDefinition = AVAILABILITY_SHIFTS.get(shift);
+                    slots.add(new AvailabilitySlot(
+                            weekStart.plusDays(day), shiftDefinition.start(), shiftDefinition.end(),
+                            note.getText().trim()));
+                }
             }
         }
         int[] createdCount = new int[1];
         runMutation(
-                () -> createdCount[0] = availabilityService.createWeeklyAvailability(
-                        employee.getValue(), selectedDate, slots),
+                () -> createdCount[0] = editing
+                        ? availabilityService.updateWeeklyAvailability(selectedDate, slots)
+                        : availabilityService.createWeeklyAvailability(selectedDate, slots),
                 () -> {
                     refreshRows(renderedTable, featureService, module);
                     showInformation(
-                            Localization.text("Đăng ký khả dụng thành công"),
-                            Localization.text("Đã đăng ký khả dụng cho ")
-                                    + createdCount[0] + Localization.text(" ngày."));
+                            Localization.text(editing ? "Cập nhật lịch thành công" : "Đăng ký lịch thành công"),
+                            Localization.text(editing ? "Đã lưu " : "Đã đăng ký ")
+                                    + createdCount[0] + Localization.text(" ca khả dụng."));
                 });
+    }
+
+    private LocalDate selectedAvailabilityWeekStart(ModuleRow selected) {
+        return LocalDate.parse(selected.values().get(1))
+                .with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+    }
+
+    private List<ModuleRow> availabilityRowsForWeek(RenderedTable renderedTable, LocalDate weekStart) {
+        LocalDate weekEnd = weekStart.plusDays(6);
+        return renderedTable.source().stream()
+                .filter(row -> row.values().size() >= 5)
+                .filter(row -> {
+                    LocalDate date = LocalDate.parse(row.values().get(1));
+                    return !date.isBefore(weekStart) && !date.isAfter(weekEnd);
+                })
+                .toList();
+    }
+
+    private boolean confirmDeleteAvailabilityWeek(LocalDate weekStart) {
+        Alert alert = new Alert(Alert.AlertType.CONFIRMATION);
+        alert.setTitle(Localization.text("Xóa lịch khả dụng"));
+        alert.setHeaderText(Localization.text("Xóa toàn bộ lịch khả dụng của tuần này?"));
+        alert.setContentText(weekStart.format(VIETNAMESE_DATE_FORMAT) + " – "
+                + weekStart.plusDays(6).format(VIETNAMESE_DATE_FORMAT));
+        ButtonType delete = new ButtonType(
+                Localization.text("Xóa lịch tuần"), ButtonBar.ButtonData.OK_DONE);
+        alert.getButtonTypes().setAll(delete, ButtonType.CANCEL);
+        return alert.showAndWait().filter(delete::equals).isPresent();
     }
 
     private void configureSalesReport(VBox page, ModuleDefinition module) {
@@ -3893,7 +4036,8 @@ public class PageRenderer {
             } else if ("UC-03".equals(module.id()) && index == 3) {
                 ComboBox<String> statusInput = new ComboBox<>();
                 statusInput.getItems().setAll("PLANNED", "CONFIRMED", "COMPLETED", "CANCELLED");
-                statusInput.setValue(existingRow == null ? "PLANNED" : existingRow.values().get(index));
+                String existingStatus = existingRow == null ? "PLANNED" : existingRow.values().get(index);
+                statusInput.setValue("Chờ".equalsIgnoreCase(existingStatus) ? "PLANNED" : existingStatus);
                 statusInput.getStyleClass().add("text-input");
                 statusInput.setMaxWidth(Double.MAX_VALUE);
                 input = statusInput;
@@ -5185,7 +5329,7 @@ public class PageRenderer {
     }
 
     private static boolean isWritableModule(String moduleId) {
-        return List.of("UC-01", "UC-02", "UC-03", "UC-04", "UC-07", "UC-08", "UC-09", "UC-13", "UC-16", "UC-18")
+        return List.of("UC-01", "UC-03", "UC-04", "UC-07", "UC-08", "UC-09", "UC-13", "UC-16", "UC-18")
                 .contains(moduleId);
     }
 
