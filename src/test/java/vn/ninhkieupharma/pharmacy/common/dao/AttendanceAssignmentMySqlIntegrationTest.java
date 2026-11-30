@@ -65,7 +65,7 @@ class AttendanceAssignmentMySqlIntegrationTest {
             assertFalse(dao.findAll("UC-04").stream().anyMatch(row -> row.id().equals(shift.id())));
             var remainingShift = dao.findAll("UC-03").stream()
                     .filter(row -> row.id().equals(shift.id())).findFirst().orElseThrow();
-            assertEquals("Đã qua", remainingShift.values().get(3));
+            assertEquals("COMPLETED", remainingShift.values().get(3));
             assertEquals(shift.values().get(4), remainingShift.values().get(4));
             assertEquals(0, hoursBeforeAttendance.compareTo(workHours(dao, employee)));
         }

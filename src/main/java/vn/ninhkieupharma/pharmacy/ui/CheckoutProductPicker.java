@@ -147,13 +147,11 @@ final class CheckoutProductPicker extends VBox {
             return;
         }
         if (!hasPrice(product)) {
-            feedback.getStyleClass().setAll("label", "form-error");
             feedback.setText(Localization.text("Sản phẩm chưa có giá bán hợp lệ. Hãy cập nhật giá trong quản lý sản phẩm."));
             return;
         }
         onAdd.accept(product);
         clear();
-        feedback.getStyleClass().setAll("label", "helper-text");
         feedback.setText(Localization.text("Đã thêm vào giỏ: ") + product.name());
         search.requestFocus();
     }

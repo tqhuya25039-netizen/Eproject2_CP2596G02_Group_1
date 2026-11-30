@@ -11,7 +11,6 @@ import vn.ninhkieupharma.pharmacy.common.service.Localization;
 import vn.ninhkieupharma.pharmacy.common.time.VietnamDate;
 import vn.ninhkieupharma.pharmacy.domain.hr.AvailabilitySlot;
 import vn.ninhkieupharma.pharmacy.domain.sales.CustomerBirthDate;
-import vn.ninhkieupharma.pharmacy.domain.sales.PromotionStatus;
 import vn.ninhkieupharma.pharmacy.domain.sales.SaleAllergyWarning;
 import vn.ninhkieupharma.pharmacy.domain.sales.SaleLineRequest;
 import vn.ninhkieupharma.pharmacy.domain.sales.SaleStockShortage;
@@ -33,8 +32,6 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
-import java.time.LocalTime;
-import java.time.DayOfWeek;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -56,11 +53,9 @@ import java.util.stream.Collectors;
 public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, InventoryWorkflowDAO {
     private static final long ROW_ID_PREFIX = 0x4e4b504841524d41L;
     private static final int MYSQL_ROW_IS_REFERENCED = 1451;
-    private static final LocalTime PROMOTION_DAY_END = LocalTime.of(23, 59, 59);
-    // Inactive promotions ending at this time are drafts. The date is unchanged.
-    private static final LocalTime PROMOTION_DRAFT_END = LocalTime.of(23, 59, 58);
     private record StocktakeEntry(long batchId, BigDecimal expected, BigDecimal counted, BigDecimal difference) {
     }
+
     private static final String CUSTOMER_BIRTH_DATE_SQL = """
             COALESCE(DATE_FORMAT(c.date_of_birth, '%Y-%m-%d'),
                 CASE WHEN c.date_of_birth_month IS NULL THEN CAST(c.date_of_birth_year AS CHAR)
@@ -122,16 +117,9 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
     }
 
     private void requireAttendanceActor() {
-        if (actorUserId < 1 || (actorRole != UserRole.ADMIN && actorRole != UserRole.STAFF)) {
+        if (actorRole != UserRole.ADMIN && actorRole != UserRole.STAFF) {
             throw new SecurityException(Localization.text(
                     "Cần đăng nhập để sử dụng chức năng chấm công."));
-        }
-    }
-
-    private void requireStaffAvailabilityActor() {
-        if (actorUserId < 1 || actorRole != UserRole.STAFF) {
-            throw new SecurityException(Localization.text(
-                    "Chỉ nhân viên mới được đăng ký lịch khả dụng của chính mình."));
         }
     }
 
@@ -204,50 +192,12 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
     }
 
     @Override
-    public ModuleRow clockIn() {
-        requireAttendanceActor();
-        return transaction(connection -> {
-            LocalDateTime now = LocalDateTime.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"));
-            try (PreparedStatement statement = connection.prepareStatement("""
-                    SELECT sa.assignment_id, e.full_name, s.shift_name
-                    FROM schedule_assignments sa
-                    JOIN employees e ON e.employee_id = sa.employee_id
-                    JOIN shifts s ON s.shift_id = sa.shift_id
-                    WHERE sa.employee_id = ? AND sa.work_date = ? AND sa.status <> 'CANCELLED'
-                      AND sa.status <> 'COMPLETED' AND sa.has_attendance = FALSE
-                      AND s.start_time <= ? AND s.end_time >= ?
-                    ORDER BY s.start_time LIMIT 1
-                    """)) {
-                statement.setLong(1, actorUserId);
-                statement.setObject(2, now.toLocalDate());
-                statement.setObject(3, now.toLocalTime());
-                statement.setObject(4, now.toLocalTime());
-                try (ResultSet resultSet = statement.executeQuery()) {
-                    if (!resultSet.next()) {
-                        throw new IllegalArgumentException("Không tìm thấy ca làm của bạn trong thời gian hiện tại.");
-                    }
-                    long assignmentId = resultSet.getLong("assignment_id");
-                    String employeeName = resultSet.getString("full_name");
-                    String shiftName = resultSet.getString("shift_name");
-                    LocalDateTime clockTime = now.withSecond(0).withNano(0);
-                    int affected = execute(connection, """
-                            UPDATE schedule_assignments
-                            SET has_attendance = TRUE, check_in_at = ?, attendance_note = 'Đã chấm công'
-                            WHERE assignment_id = ? AND employee_id = ? AND has_attendance = FALSE
-                              AND status NOT IN ('CANCELLED', 'COMPLETED')
-                            """, update -> {
-                        update.setObject(1, clockTime);
-                        update.setLong(2, assignmentId);
-                        update.setLong(3, actorUserId);
-                    });
-                    if (affected == 0) {
-                        throw new IllegalArgumentException("Không tìm thấy ca làm của bạn trong thời gian hiện tại.");
-                    }
-                    String formatted = clockTime.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
-                    return row(assignmentId, List.of(employeeName, shiftName, formatted, "", "Đã chấm công"));
-                }
-            }
-        });
+    public List<String> findActiveEmployeeNames() {
+        return findAll("UC-01").stream()
+                .filter(row -> row.values().size() > 6
+                        && "Đang hoạt động".equals(row.values().get(6)))
+                .map(row -> row.values().get(1))
+                .toList();
     }
 
     @Override
@@ -275,53 +225,6 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
     }
 
     @Override
-    public ModuleRow clockOut() {
-        requireAttendanceActor();
-        return transaction(connection -> {
-            LocalDateTime clockTime = LocalDateTime.now(java.time.ZoneId.of("Asia/Ho_Chi_Minh"))
-                    .withSecond(0).withNano(0);
-            try (PreparedStatement statement = connection.prepareStatement("""
-                    SELECT sa.assignment_id, e.full_name, s.shift_name,
-                           COALESCE(DATE_FORMAT(sa.check_in_at, '%Y-%m-%d %H:%i'), '')
-                    FROM schedule_assignments sa
-                    JOIN employees e ON e.employee_id = sa.employee_id
-                    JOIN shifts s ON s.shift_id = sa.shift_id
-                    WHERE sa.employee_id = ? AND sa.work_date = ?
-                      AND sa.status <> 'CANCELLED' AND sa.has_attendance = TRUE
-                      AND sa.check_in_at IS NOT NULL AND sa.check_out_at IS NULL
-                    ORDER BY s.start_time LIMIT 1
-                    """)) {
-                statement.setLong(1, actorUserId);
-                statement.setObject(2, clockTime.toLocalDate());
-                try (ResultSet resultSet = statement.executeQuery()) {
-                    if (!resultSet.next()) {
-                        throw new IllegalArgumentException("Không tìm thấy ca đã chấm công vào để chấm công ra.");
-                    }
-                    long assignmentId = resultSet.getLong("assignment_id");
-                    String employeeName = resultSet.getString("full_name");
-                    String shiftName = resultSet.getString("shift_name");
-                    String checkIn = resultSet.getString(4);
-                    int affected = execute(connection, """
-                            UPDATE schedule_assignments
-                            SET check_out_at = ?, status = 'COMPLETED', attendance_note = 'Đã hoàn thành'
-                            WHERE assignment_id = ? AND employee_id = ? AND has_attendance = TRUE
-                              AND check_out_at IS NULL AND status <> 'CANCELLED'
-                            """, update -> {
-                        update.setObject(1, clockTime);
-                        update.setLong(2, assignmentId);
-                        update.setLong(3, actorUserId);
-                    });
-                    if (affected == 0) {
-                        throw new IllegalArgumentException("Không tìm thấy ca đã chấm công vào để chấm công ra.");
-                    }
-                    String formatted = clockTime.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"));
-                    return row(assignmentId, List.of(employeeName, shiftName, checkIn, formatted, "Đã hoàn thành"));
-                }
-            }
-        });
-    }
-
-    @Override
     public List<ModuleRow> findAll(String moduleId) {
         requireSalesAdministrationAccess(moduleId);
         if ("UC-04".equals(moduleId)) {
@@ -345,42 +248,16 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                            COALESCE(a.note, '')
                     FROM employee_availabilities a
                     JOIN employees e ON e.employee_id = a.employee_id
-                    """ + (actorRole == UserRole.STAFF
-                            ? " WHERE e.employee_id = " + actorUserId
-                            : "") + """
                     ORDER BY a.available_date, a.start_time
                     """);
             case "UC-03" -> query(moduleId, """
-                    SELECT a.assignment_id, a.work_date, s.shift_name, e.full_name,
-                           CASE
-                               WHEN a.status IN ('COMPLETED', 'CANCELLED')
-                                    OR a.has_attendance = TRUE OR a.work_date < ?
-                                   THEN 'Đã qua'
-                               WHEN a.status = 'CONFIRMED' AND ws.status = 'PUBLISHED'
-                                    AND NOT EXISTS (
-                                        SELECT 1
-                                        FROM schedule_assignments pending
-                                        WHERE pending.schedule_id = a.schedule_id
-                                          AND pending.status = 'PLANNED'
-                                          AND pending.has_attendance = FALSE
-                                          AND pending.work_date >= ?
-                                    )
-                                   THEN 'Đã xác nhận'
-                               ELSE 'Chờ'
-                           END,
+                    SELECT a.assignment_id, a.work_date, s.shift_name, e.full_name, a.status,
                            COALESCE(a.note, '')
                     FROM schedule_assignments a
                     JOIN employees e ON e.employee_id = a.employee_id
                     JOIN shifts s ON s.shift_id = a.shift_id
-                    JOIN work_schedules ws ON ws.schedule_id = a.schedule_id
-                    """ + (actorRole == UserRole.STAFF
-                            ? " WHERE e.employee_id = " + actorUserId
-                            : "") + """
                     ORDER BY a.work_date, s.start_time, e.full_name
-                    """, statement -> {
-                statement.setObject(1, VietnamDate.today());
-                statement.setObject(2, VietnamDate.today());
-            });
+                    """);
             case "UC-04" -> query(moduleId, """
                     SELECT a.assignment_id, e.full_name, s.shift_name,
                            COALESCE(DATE_FORMAT(a.check_in_at, '%Y-%m-%d %H:%i'), ''),
@@ -390,9 +267,6 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                     JOIN employees e ON e.employee_id = a.employee_id
                     JOIN shifts s ON s.shift_id = a.shift_id
                     WHERE a.has_attendance = TRUE
-                    """ + (actorRole == UserRole.STAFF
-                            ? " AND e.employee_id = " + actorUserId
-                            : "") + """
                     ORDER BY a.check_in_at DESC, a.assignment_id DESC
                     """);
             case "UC-05" -> query(moduleId, """
@@ -1518,9 +1392,6 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
     @Override
     public void replaceAll(String moduleId, List<List<String>> values) {
         requireSalesAdministrationAccess(moduleId);
-        if ("UC-03".equals(moduleId) && actorUserId > 0) {
-            requireAdministrator();
-        }
         throw new UnsupportedOperationException("Bulk replacement is disabled to protect existing business data.");
     }
 
@@ -1530,13 +1401,9 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
             requireSize(moduleId, values, 5);
         }
         requireSalesAdministrationAccess(moduleId);
-        if ("UC-02".equals(moduleId)) {
-            requireStaffAvailabilityActor();
-            throw new UnsupportedOperationException(
-                    "Availability must be registered with the weekly availability form.");
-        }
         return switch (moduleId) {
             case "UC-01" -> createEmployeeAccount(values);
+            case "UC-02" -> createAvailability(values);
             case "UC-03" -> createStoreSchedule(values);
             case "UC-04" -> createAttendance(values);
             case "UC-07" -> createCategory(values);
@@ -1564,6 +1431,7 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
         if (accountValues.get(6).getBytes(StandardCharsets.UTF_8).length > 72) {
             throw new IllegalArgumentException("Mật khẩu không được dài quá 72 byte UTF-8.");
         }
+        String employeeEmail = accountValues.get(3).trim();
         String passwordHash = PasswordHasher.hash(accountValues.get(6));
         long employeeId = transaction(connection -> {
             long roleId = resolveId(connection, "SELECT role_id FROM roles WHERE role_code = ?", "STAFF");
@@ -1598,10 +1466,6 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
         final String fullName = values.get(1).trim();
         final String phone = values.get(2);
         final String email = values.get(3);
-        if (!values.get(6).isBlank()
-                && values.get(6).getBytes(StandardCharsets.UTF_8).length > 72) {
-            throw new IllegalArgumentException("Mật khẩu không được dài quá 72 byte UTF-8.");
-        }
         String passwordHash = values.get(6).isBlank() ? null : PasswordHasher.hash(values.get(6));
         transaction(connection -> {
             long roleId = resolveId(connection, "SELECT role_id FROM roles WHERE role_code = ?", roleCode);
@@ -1630,11 +1494,10 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                 values.get(4).trim(), "ADMIN".equals(roleCode) ? "Quản trị viên" : "Nhân viên", "Đang hoạt động"));
     }
 
-    public static void validateEmployeeAccountFields(List<String> values) {
+    static void validateEmployeeAccountFields(List<String> values) {
         requireSize("UC-01", values, 7);
         String employeeCode = values.get(0).trim();
         String fullName = values.get(1).trim();
-        String phone = values.get(2).trim();
         String email = values.get(3).trim();
         String username = values.get(4).trim();
 
@@ -1649,9 +1512,6 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
         }
         if (!fullName.matches("[\\p{L}\\p{M}]+(?: [\\p{L}\\p{M}]+)*")) {
             throw new IllegalArgumentException("Họ và tên chỉ được chứa chữ cái và khoảng trắng.");
-        }
-        if (!phone.matches("\\d{10}")) {
-            throw new IllegalArgumentException("Số điện thoại phải gồm đúng 10 chữ số.");
         }
         if (email.isEmpty()) {
             throw new IllegalArgumentException("Email không được để trống.");
@@ -1687,25 +1547,12 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
     @Override
     public ModuleRow update(String moduleId, UUID rowId, List<String> values) {
         requireSalesAdministrationAccess(moduleId);
-        if ("UC-02".equals(moduleId)) {
-            requireStaffAvailabilityActor();
-            throw new UnsupportedOperationException(
-                    "Availability must be edited with the weekly availability form.");
-        }
-        if ("UC-03".equals(moduleId) && actorUserId > 0) {
-            requireAdministrator();
-        }
         long id = numericId(rowId);
-        if ("UC-03".equals(moduleId)) {
-            requireAdministrator();
-        }
         return switch (moduleId) {
-            case "UC-01" -> {
-                requireAdministrator();
-                yield updateEmployeeAccount(id, values);
-            }
+            case "UC-01" -> updateEmployeeAccount(id, values);
             case "UC-03" -> updateStoreSchedule(id, values);
             case "UC-04" -> updateAttendance(id, values);
+            case "UC-02" -> updateAvailability(id, values);
             case "UC-07" -> updateCategory(id, values);
             case "UC-08" -> updateProduct(id, values);
             case "UC-09" -> updateSupplier(id, values);
@@ -1722,31 +1569,7 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
     @Override
     public void delete(String moduleId, UUID rowId) {
         requireSalesAdministrationAccess(moduleId);
-        if ("UC-02".equals(moduleId)) {
-            requireStaffAvailabilityActor();
-            throw new UnsupportedOperationException(
-                    "Availability must be deleted with the weekly availability form.");
-        }
-        if ("UC-03".equals(moduleId) && actorUserId > 0) {
-            requireAdministrator();
-        }
         long id = numericId(rowId);
-        if ("UC-03".equals(moduleId)) {
-            deleteStoreSchedule(id);
-            return;
-        }
-        if ("UC-01".equals(moduleId)) {
-            requireAdministrator();
-            transaction(connection -> {
-                execute(connection, """
-                        UPDATE employees
-                        SET is_active = 0, employment_status = 'INACTIVE'
-                        WHERE employee_id = ? AND employee_code IS NOT NULL
-                        """, statement -> statement.setLong(1, id));
-                return null;
-            });
-            return;
-        }
         if ("UC-07".equals(moduleId)) {
             deleteCategory(id);
             return;
@@ -1864,28 +1687,21 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                     statement -> statement.setLong(1, id));
             return;
         }
-        if ("UC-18".equals(moduleId)) {
-            int affected = execute("""
-                    DELETE FROM promotions
-                    WHERE promotion_id = ? AND is_active = 0 AND TIME(ends_at) = ?
-                    """, statement -> {
-                statement.setLong(1, id);
-                statement.setObject(2, PROMOTION_DRAFT_END);
-            });
-            if (affected != 1) {
-                throw new IllegalArgumentException("Chỉ chương trình chờ xác nhận mới có thể xóa.");
-            }
-            return;
-        }
         String sql = switch (moduleId) {
+            case "UC-02" -> "DELETE FROM employee_availabilities WHERE availability_id = ?";
+            case "UC-03" -> "DELETE FROM schedule_assignments WHERE assignment_id = ? AND has_attendance = FALSE";
             case "UC-04" -> """
                     UPDATE schedule_assignments
                     SET has_attendance = FALSE, check_in_at = NULL, check_out_at = NULL, attendance_note = NULL
                     WHERE assignment_id = ? AND has_attendance = TRUE
                     """;
+            case "UC-18" -> "UPDATE promotions SET is_active = 0 WHERE promotion_id = ?";
             default -> throw readOnly(moduleId);
         };
-        executeOne(sql, id);
+        int affected = executeOne(sql, id);
+        if ("UC-03".equals(moduleId) && affected == 0) {
+            throw new IllegalArgumentException("Ca làm không tồn tại hoặc đã có dữ liệu chấm công.");
+        }
     }
 
     private <T> List<T> queryOptions(String sql, RowMapper<T> mapper) {
@@ -2233,138 +2049,105 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                 .stripTrailingZeros().toPlainString();
     }
 
-    @Override
-    public List<String> findActiveEmployeeNames() {
-        requireStaffAvailabilityActor();
-        return List.of(findCurrentEmployeeName());
-    }
-
-    @Override
-    public int createWeeklyAvailability(LocalDate weekStart, List<AvailabilitySlot> slots) {
-        requireStaffAvailabilityActor();
-        validateAvailabilityWeekStart(weekStart);
-        validateAvailabilitySlots(weekStart, slots);
-        findCurrentEmployeeName();
-        return transaction(connection -> {
-            try (PreparedStatement statement = connection.prepareStatement("""
-                    SELECT availability_id FROM employee_availabilities
-                    WHERE employee_id = ? AND available_date BETWEEN ? AND ?
-                    FOR UPDATE
-                    """)) {
-                bindAvailabilityWeek(statement, weekStart);
-                try (ResultSet rows = statement.executeQuery()) {
-                    if (rows.next()) {
-                        throw new IllegalArgumentException(
-                                "Tuần này đã có lịch khả dụng. Hãy chọn Chỉnh sửa tuần.");
-                    }
-                }
-            }
-            insertAvailabilitySlots(connection, slots);
-            return slots.size();
+    private ModuleRow createAvailability(List<String> values) {
+        requireSize("UC-02", values, 5);
+        LocalDate date = parseIsoDate(values.get(1), "Ngày khả dụng");
+        VietnamDate.requireSchedulingDate(date, "Ngày khả dụng");
+        long employeeId = resolveId("SELECT employee_id FROM employees WHERE full_name = ? ORDER BY employee_id",
+                values.get(0).trim());
+        java.time.LocalTime start = parseIsoTime(values.get(2), "Giờ bắt đầu");
+        java.time.LocalTime end = parseIsoTime(values.get(3), "Giờ kết thúc");
+        if (!start.isBefore(end)) {
+            throw new IllegalArgumentException("Giờ bắt đầu phải sớm hơn giờ kết thúc.");
+        }
+        checkAvailabilityOverlap(employeeId, date, start, end, -1L);
+        long id = insert("""
+                INSERT INTO employee_availabilities
+                    (employee_id, available_date, start_time, end_time, note)
+                VALUES (?, ?, ?, ?, ?)
+                """, statement -> {
+            statement.setLong(1, employeeId);
+            statement.setString(2, date.toString());
+            statement.setString(3, start.toString());
+            statement.setString(4, end.toString());
+            setNullableString(statement, 5, values.get(4));
         });
+        return row(id, List.of(values.get(0).trim(), date.toString(), start.toString(), end.toString(), values.get(4).trim()));
     }
 
     @Override
-    public int updateWeeklyAvailability(LocalDate weekStart, List<AvailabilitySlot> slots) {
-        requireStaffAvailabilityActor();
-        validateAvailabilityWeekStart(weekStart);
-        validateAvailabilitySlots(weekStart, slots);
-        findCurrentEmployeeName();
-        return transaction(connection -> {
-            lockAvailabilityWeek(connection, weekStart);
-            LocalDate today = VietnamDate.today();
-            execute(connection, """
-                    DELETE FROM employee_availabilities
-                    WHERE employee_id = ? AND available_date BETWEEN ? AND ?
-                      AND available_date >= ?
-                    """, statement -> {
-                bindAvailabilityWeek(statement, weekStart);
-                statement.setObject(4, today);
-            });
-            insertAvailabilitySlots(connection, slots);
-            return slots.size();
-        });
-    }
-
-    @Override
-    public void deleteWeeklyAvailability(LocalDate weekStart) {
-        requireStaffAvailabilityActor();
-        validateAvailabilityWeekStart(weekStart);
-        findCurrentEmployeeName();
-        transaction(connection -> {
-            lockAvailabilityWeek(connection, weekStart);
-            execute(connection, """
-                    DELETE FROM employee_availabilities
-                    WHERE employee_id = ? AND available_date BETWEEN ? AND ?
-                    """, statement -> bindAvailabilityWeek(statement, weekStart));
-            return null;
-        });
-    }
-
-    private void validateAvailabilityWeekStart(LocalDate weekStart) {
-        if (weekStart == null || weekStart.getDayOfWeek() != DayOfWeek.MONDAY) {
+    public int createWeeklyAvailability(
+            String employeeName, LocalDate weekStart, List<AvailabilitySlot> slots) {
+        if (employeeName == null || employeeName.isBlank()) {
+            throw new IllegalArgumentException("Vui lòng chọn nhân viên.");
+        }
+        if (weekStart == null || weekStart.getDayOfWeek().getValue() != 1) {
             throw new IllegalArgumentException("Tuần khả dụng phải bắt đầu từ Thứ Hai.");
         }
-    }
-
-    private void validateAvailabilitySlots(LocalDate weekStart, List<AvailabilitySlot> slots) {
         if (slots == null || slots.isEmpty()) {
-            throw new IllegalArgumentException("Vui lòng chọn ít nhất một ca khả dụng.");
+            throw new IllegalArgumentException("Vui lòng chọn ít nhất một ngày khả dụng.");
         }
         if (slots.stream().anyMatch(Objects::isNull)) {
-            throw new IllegalArgumentException("Ca khả dụng không hợp lệ.");
+            throw new IllegalArgumentException("Ngày khả dụng không hợp lệ.");
         }
         for (AvailabilitySlot slot : slots) {
             VietnamDate.requireSchedulingDate(slot.date(), "Ngày khả dụng");
-            if (slot.date().isBefore(weekStart) || slot.date().isAfter(weekStart.plusDays(6))) {
-                throw new IllegalArgumentException("Các ca phải nằm trong tuần đã chọn.");
-            }
         }
-    }
-
-    private void insertAvailabilitySlots(
-            Connection connection, List<AvailabilitySlot> slots) throws SQLException {
-        for (AvailabilitySlot slot : slots) {
-            checkAvailabilityOverlap(
-                    connection, actorUserId, slot.date(), slot.startTime(), slot.endTime(), -1L);
-            insert(connection, """
-                    INSERT INTO employee_availabilities
-                        (employee_id, available_date, start_time, end_time, note)
-                    VALUES (?, ?, ?, ?, ?)
-                    """, statement -> {
-                statement.setLong(1, actorUserId);
-                statement.setObject(2, slot.date());
-                statement.setObject(3, slot.startTime());
-                statement.setObject(4, slot.endTime());
-                setNullableString(statement, 5, slot.note());
-            });
-        }
-    }
-
-    private void lockAvailabilityWeek(Connection connection, LocalDate weekStart)
-            throws SQLException {
-        boolean found = false;
-        try (PreparedStatement statement = connection.prepareStatement("""
-                SELECT availability_id FROM employee_availabilities
-                WHERE employee_id = ? AND available_date BETWEEN ? AND ?
-                FOR UPDATE
-                """)) {
-            bindAvailabilityWeek(statement, weekStart);
-            try (ResultSet rows = statement.executeQuery()) {
-                while (rows.next()) {
-                    found = true;
+        return transaction(connection -> {
+            long employeeId = resolveId(
+                    connection,
+                    "SELECT employee_id FROM employees "
+                            + "WHERE full_name = ? AND employment_status = 'ACTIVE' ORDER BY employee_id",
+                    employeeName.trim());
+            for (AvailabilitySlot slot : slots) {
+                if (slot.date().isBefore(weekStart) || slot.date().isAfter(weekStart.plusDays(6))) {
+                    throw new IllegalArgumentException(
+                            "Ngày khả dụng phải nằm trong tuần đã chọn.");
                 }
+                checkAvailabilityOverlap(
+                        connection, employeeId, slot.date(),
+                        slot.startTime(), slot.endTime(), -1L);
+                insert(connection, """
+                        INSERT INTO employee_availabilities
+                            (employee_id, available_date, start_time, end_time, note)
+                        VALUES (?, ?, ?, ?, ?)
+                        """, statement -> {
+                    statement.setLong(1, employeeId);
+                    statement.setString(2, slot.date().toString());
+                    statement.setString(3, slot.startTime().toString());
+                    statement.setString(4, slot.endTime().toString());
+                    setNullableString(statement, 5, slot.note());
+                });
             }
-        }
-        if (!found) {
-            throw new IllegalArgumentException("Không tìm thấy lịch khả dụng trong tuần đã chọn.");
-        }
+            return slots.size();
+        });
     }
 
-    private void bindAvailabilityWeek(PreparedStatement statement, LocalDate weekStart) throws SQLException {
-        statement.setLong(1, actorUserId);
-        statement.setObject(2, weekStart);
-        statement.setObject(3, weekStart.plusDays(6));
+    private ModuleRow updateAvailability(long id, List<String> values) {
+        requireSize("UC-02", values, 5);
+        LocalDate date = parseIsoDate(values.get(1), "Ngày khả dụng");
+        VietnamDate.requireSchedulingDate(date, "Ngày khả dụng");
+        long employeeId = resolveId("SELECT employee_id FROM employees WHERE full_name = ? ORDER BY employee_id",
+                values.get(0).trim());
+        java.time.LocalTime start = parseIsoTime(values.get(2), "Giờ bắt đầu");
+        java.time.LocalTime end = parseIsoTime(values.get(3), "Giờ kết thúc");
+        if (!start.isBefore(end)) {
+            throw new IllegalArgumentException("Giờ bắt đầu phải sớm hơn giờ kết thúc.");
+        }
+        checkAvailabilityOverlap(employeeId, date, start, end, id);
+        execute("""
+                UPDATE employee_availabilities
+                SET employee_id = ?, available_date = ?, start_time = ?, end_time = ?, note = ?
+                WHERE availability_id = ?
+                """, statement -> {
+            statement.setLong(1, employeeId);
+            statement.setString(2, date.toString());
+            statement.setString(3, start.toString());
+            statement.setString(4, end.toString());
+            setNullableString(statement, 5, values.get(4));
+            statement.setLong(6, id);
+        });
+        return row(id, List.of(values.get(0).trim(), date.toString(), start.toString(), end.toString(), values.get(4).trim()));
     }
 
     private void checkAvailabilityOverlap(long employeeId, LocalDate date,
@@ -2405,9 +2188,6 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
 
     // --- UC-03: Quản lý lịch làm cửa hàng (Xếp lịch khả dụng + Xử lý trùng lịch & thiếu ca) ---
     private ModuleRow createStoreSchedule(List<String> values) {
-        if (actorUserId > 0) {
-            requireAdministrator();
-        }
         requireSize("UC-03", values, 5);
         if (!"PLANNED".equals(values.get(3))) {
             throw new IllegalArgumentException(Localization.text(
@@ -2418,10 +2198,6 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
         LocalDate weekStart = workDate.minusDays(workDate.getDayOfWeek().getValue() - 1L);
         String shiftName = values.get(1).trim();
         String employeeName = values.get(2).trim();
-        String status = values.get(3).trim().toUpperCase(java.util.Locale.ROOT);
-        if (!List.of("PLANNED", "CONFIRMED", "COMPLETED", "CANCELLED").contains(status)) {
-            throw new IllegalArgumentException("Trạng thái lịch làm không hợp lệ.");
-        }
         String note = values.get(4).trim();
 
         long employeeId = resolveId("SELECT employee_id FROM employees WHERE full_name = ? ORDER BY employee_id", employeeName);
@@ -2430,11 +2206,8 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
         String finalNote = validateScheduleAndAvailability(employeeId, employeeName, shiftId, workDate, note, -1L);
         long assignmentId = transaction(connection -> {
             long scheduleId = ensureWorkSchedule(connection, weekStart);
-            requireOpenStoreSchedule(connection, scheduleId);
-            reopenStoreSchedule(connection, scheduleId);
             return insert(connection, """
-                    INSERT INTO schedule_assignments
-                        (schedule_id, employee_id, shift_id, work_date, status, note)
+                    INSERT INTO schedule_assignments (schedule_id, employee_id, shift_id, work_date, status, note)
                     VALUES (?, ?, ?, ?, 'PLANNED', ?)
                     """, st -> {
                 st.setLong(1, scheduleId);
@@ -2444,13 +2217,10 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                 setNullableString(st, 5, finalNote);
             });
         });
-        return row(assignmentId, List.of(workDate.toString(), shiftName, employeeName, "Chờ", finalNote));
+        return row(assignmentId, List.of(workDate.toString(), shiftName, employeeName, "PLANNED", finalNote));
     }
 
     private ModuleRow updateStoreSchedule(long assignmentId, List<String> values) {
-        if (actorUserId > 0) {
-            requireAdministrator();
-        }
         requireSize("UC-03", values, 5);
         LocalDate workDate = parseIsoDate(values.get(0), "Ngày làm");
         VietnamDate.requireSchedulingDate(workDate, "Ngày làm");
@@ -2464,40 +2234,10 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
 
         String finalNote = validateScheduleAndAvailability(employeeId, employeeName, shiftId, workDate, note, assignmentId);
         transaction(connection -> {
-            long sourceScheduleId = findStoreScheduleId(connection, assignmentId);
-            lockStoreSchedule(connection, sourceScheduleId);
-            try (PreparedStatement statement = connection.prepareStatement("""
-                    SELECT schedule_id, work_date, status, has_attendance
-                    FROM schedule_assignments
-                    WHERE assignment_id = ?
-                    FOR UPDATE
-                    """)) {
-                statement.setLong(1, assignmentId);
-                try (ResultSet resultSet = statement.executeQuery()) {
-                    if (!resultSet.next()) {
-                        throw new IllegalArgumentException("Không tìm thấy ca làm cần chỉnh sửa.");
-                    }
-                    if (resultSet.getLong("schedule_id") != sourceScheduleId
-                            || !List.of("PLANNED", "CONFIRMED").contains(resultSet.getString("status"))
-                            || resultSet.getBoolean("has_attendance")
-                            || resultSet.getDate("work_date").toLocalDate().isBefore(VietnamDate.today())) {
-                        throw new IllegalArgumentException("Chỉ được chỉnh sửa ca ở trạng thái chờ.");
-                    }
-                }
-            }
-            requireOpenStoreSchedule(connection, sourceScheduleId);
             long scheduleId = ensureWorkSchedule(connection, weekStart);
-            if (scheduleId != sourceScheduleId) {
-                requireOpenStoreSchedule(connection, scheduleId);
-            }
-            reopenStoreSchedule(connection, sourceScheduleId);
-            if (scheduleId != sourceScheduleId) {
-                reopenStoreSchedule(connection, scheduleId);
-            }
             execute(connection, """
                     UPDATE schedule_assignments
-                    SET schedule_id = ?, employee_id = ?, shift_id = ?, work_date = ?,
-                        status = 'PLANNED', note = ?
+                    SET schedule_id = ?, employee_id = ?, shift_id = ?, work_date = ?, note = ?
                     WHERE assignment_id = ?
                     """, st -> {
                 st.setLong(1, scheduleId);
@@ -2509,7 +2249,7 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
             });
             return null;
         });
-        return row(assignmentId, List.of(workDate.toString(), shiftName, employeeName, "Chờ", finalNote));
+        return row(assignmentId, List.of(workDate.toString(), shiftName, employeeName, values.get(3), finalNote));
     }
 
     private String validateScheduleAndAvailability(long employeeId, String employeeName,
@@ -2563,167 +2303,9 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
         }
     }
 
-    @Override
-    public void confirmScheduleWeek(UUID assignmentId) {
-        requireAdministrator();
-        long numericAssignmentId = numericId(assignmentId);
-        transaction(connection -> {
-            long scheduleId = findStoreScheduleId(connection, numericAssignmentId);
-            String scheduleStatus = lockStoreSchedule(connection, scheduleId);
-            if (!"DRAFT".equals(scheduleStatus)) {
-                throw new IllegalArgumentException("Lịch này đã được admin xác nhận.");
-            }
-            try (PreparedStatement statement = connection.prepareStatement("""
-                    SELECT schedule_id, status, work_date, has_attendance
-                    FROM schedule_assignments
-                    WHERE assignment_id = ?
-                    FOR UPDATE
-                    """)) {
-                statement.setLong(1, numericAssignmentId);
-                try (ResultSet resultSet = statement.executeQuery()) {
-                    if (!resultSet.next()) {
-                        throw new IllegalArgumentException("Không tìm thấy lịch làm đã chọn.");
-                    }
-                    if (!"PLANNED".equals(resultSet.getString("status"))
-                            || resultSet.getBoolean("has_attendance")
-                            || resultSet.getDate("work_date").toLocalDate()
-                                    .isBefore(VietnamDate.today())) {
-                        throw new IllegalArgumentException(
-                                "Chỉ lịch ở trạng thái chờ mới được admin xác nhận.");
-                    }
-                    if (resultSet.getLong("schedule_id") != scheduleId) {
-                        throw new IllegalArgumentException("Lịch làm đã thay đổi. Hãy tải lại trang.");
-                    }
-                }
-            }
-            int scheduledAssignments = queryInt(connection, """
-                    SELECT COUNT(*) FROM schedule_assignments
-                    WHERE schedule_id = ? AND status = 'PLANNED'
-                      AND has_attendance = FALSE AND work_date >= ?
-                    """, statement -> {
-                statement.setLong(1, scheduleId);
-                statement.setObject(2, VietnamDate.today());
-            });
-            if (scheduledAssignments == 0) {
-                throw new IllegalArgumentException("Tuần này không còn ca chờ để xác nhận.");
-            }
-            execute(connection, """
-                    UPDATE work_schedules SET status = 'PUBLISHED' WHERE schedule_id = ?
-                    """, statement -> statement.setLong(1, scheduleId));
-            return null;
-        });
-    }
-
-    @Override
-    public boolean canAdminConfirmScheduleWeek(UUID assignmentId) {
-        if (actorUserId > 0) {
-            requireAdministrator();
-        }
-        long numericAssignmentId = numericId(assignmentId);
-        try (Connection connection = DatabaseConnection.getConnection();
-             PreparedStatement statement = connection.prepareStatement("""
-                     SELECT EXISTS (
-                         SELECT 1
-                         FROM schedule_assignments a
-                         JOIN work_schedules ws ON ws.schedule_id = a.schedule_id
-                         WHERE a.assignment_id = ? AND a.status = 'PLANNED'
-                           AND a.has_attendance = FALSE AND a.work_date >= ?
-                           AND ws.status = 'DRAFT'
-                           AND EXISTS (
-                               SELECT 1 FROM schedule_assignments candidate
-                               WHERE candidate.schedule_id = ws.schedule_id
-                                 AND candidate.status = 'PLANNED'
-                                 AND candidate.has_attendance = FALSE
-                                 AND candidate.work_date >= ?
-                           )
-                     )
-                     """)) {
-            statement.setLong(1, numericAssignmentId);
-            statement.setObject(2, VietnamDate.today());
-            statement.setObject(3, VietnamDate.today());
-            try (ResultSet resultSet = statement.executeQuery()) {
-                return resultSet.next() && resultSet.getBoolean(1);
-            }
-        } catch (SQLException exception) {
-            throw friendly(exception, "Không thể kiểm tra quyền xác nhận lịch cửa hàng.");
-        }
-    }
-
-    @Override
-    public boolean canConfirmEmployeeSchedule(UUID assignmentId) {
-        requireStaffScheduleActor();
-        long numericAssignmentId = numericId(assignmentId);
-        try (Connection connection = DatabaseConnection.getConnection();
-             PreparedStatement statement = connection.prepareStatement("""
-                     SELECT EXISTS (
-                         SELECT 1
-                         FROM schedule_assignments a
-                         JOIN work_schedules ws ON ws.schedule_id = a.schedule_id
-                         WHERE a.assignment_id = ? AND a.employee_id = ?
-                           AND a.status = 'PLANNED' AND a.has_attendance = FALSE
-                           AND a.work_date >= ?
-                           AND ws.status = 'PUBLISHED'
-                     )
-                     """)) {
-            statement.setLong(1, numericAssignmentId);
-            statement.setLong(2, actorUserId);
-            statement.setObject(3, VietnamDate.today());
-            try (ResultSet resultSet = statement.executeQuery()) {
-                return resultSet.next() && resultSet.getBoolean(1);
-            }
-        } catch (SQLException exception) {
-            throw friendly(exception, "Không thể kiểm tra trạng thái xác nhận lịch.");
-        }
-    }
-
-    @Override
-    public void confirmEmployeeSchedule(UUID assignmentId) {
-        requireStaffScheduleActor();
-        long numericAssignmentId = numericId(assignmentId);
-        transaction(connection -> {
-            long scheduleId = findStoreScheduleId(connection, numericAssignmentId);
-            if (!"PUBLISHED".equals(lockStoreSchedule(connection, scheduleId))) {
-                throw new IllegalArgumentException(
-                        "Chỉ xác nhận được sau khi admin xác nhận lịch cửa hàng.");
-            }
-            try (PreparedStatement statement = connection.prepareStatement("""
-                    SELECT schedule_id, status, work_date, has_attendance
-                    FROM schedule_assignments
-                    WHERE assignment_id = ? AND employee_id = ?
-                    FOR UPDATE
-                    """)) {
-                statement.setLong(1, numericAssignmentId);
-                statement.setLong(2, actorUserId);
-                try (ResultSet resultSet = statement.executeQuery()) {
-                    if (!resultSet.next()) {
-                        throw new IllegalArgumentException("Không tìm thấy ca làm của nhân viên hiện tại.");
-                    }
-                    if (resultSet.getLong("schedule_id") != scheduleId
-                            || !"PLANNED".equals(resultSet.getString("status"))
-                            || resultSet.getBoolean("has_attendance")
-                            || resultSet.getDate("work_date").toLocalDate()
-                                    .isBefore(VietnamDate.today())) {
-                        throw new IllegalArgumentException("Ca làm này không còn ở trạng thái chờ xác nhận.");
-                    }
-                }
-            }
-            execute(connection, """
-                    UPDATE schedule_assignments
-                    SET status = 'CONFIRMED'
-                    WHERE schedule_id = ? AND employee_id = ? AND status = 'PLANNED'
-                      AND has_attendance = FALSE AND work_date >= ?
-                    """, statement -> {
-                statement.setLong(1, scheduleId);
-                statement.setLong(2, actorUserId);
-                statement.setObject(3, VietnamDate.today());
-            });
-            return null;
-        });
-    }
-
     private long ensureWorkSchedule(Connection connection, LocalDate weekStart) throws SQLException {
         try (PreparedStatement ps = connection.prepareStatement(
-                "SELECT schedule_id FROM work_schedules WHERE week_start_date = ? FOR UPDATE")) {
+                "SELECT schedule_id FROM work_schedules WHERE week_start_date = ?")) {
             ps.setString(1, weekStart.toString());
             try (ResultSet rs = ps.executeQuery()) {
                 if (rs.next()) return rs.getLong(1);
@@ -2740,123 +2322,11 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
             creatorId = rs.getLong(1);
         }
         return insert(connection,
-                "INSERT INTO work_schedules (week_start_date, status, created_by) VALUES (?, 'DRAFT', ?)",
+                "INSERT INTO work_schedules (week_start_date, status, created_by) VALUES (?, 'PUBLISHED', ?)",
                 st -> {
                     st.setString(1, weekStart.toString());
                     st.setLong(2, creatorId);
                 });
-    }
-
-    private void requireStaffScheduleActor() {
-        if (actorUserId < 1 || actorRole != UserRole.STAFF) {
-            throw new SecurityException(Localization.text(
-                    "Chỉ nhân viên được xác nhận lịch làm của chính mình."));
-        }
-    }
-
-    private int queryInt(Connection connection, String sql, Binder binder) throws SQLException {
-        try (PreparedStatement statement = connection.prepareStatement(sql)) {
-            binder.bind(statement);
-            try (ResultSet resultSet = statement.executeQuery()) {
-                if (!resultSet.next()) {
-                    throw new SQLException("Count query returned no result.");
-                }
-                return resultSet.getInt(1);
-            }
-        }
-    }
-
-    private long findStoreScheduleId(Connection connection, long assignmentId) throws SQLException {
-        try (PreparedStatement statement = connection.prepareStatement(
-                "SELECT schedule_id FROM schedule_assignments WHERE assignment_id = ?")) {
-            statement.setLong(1, assignmentId);
-            try (ResultSet resultSet = statement.executeQuery()) {
-                if (!resultSet.next()) {
-                    throw new IllegalArgumentException("Không tìm thấy ca làm đã chọn.");
-                }
-                return resultSet.getLong("schedule_id");
-            }
-        }
-    }
-
-    private String lockStoreSchedule(Connection connection, long scheduleId) throws SQLException {
-        try (PreparedStatement statement = connection.prepareStatement(
-                "SELECT status FROM work_schedules WHERE schedule_id = ? FOR UPDATE")) {
-            statement.setLong(1, scheduleId);
-            try (ResultSet resultSet = statement.executeQuery()) {
-                if (!resultSet.next()) {
-                    throw new IllegalArgumentException("Không tìm thấy lịch cửa hàng.");
-                }
-                return resultSet.getString("status");
-            }
-        }
-    }
-
-    private void requireOpenStoreSchedule(Connection connection, long scheduleId) throws SQLException {
-        String scheduleStatus = lockStoreSchedule(connection, scheduleId);
-        if ("CANCELLED".equals(scheduleStatus)) {
-            throw new IllegalArgumentException("Lịch tuần đã bị hủy.");
-        }
-        if ("PUBLISHED".equals(scheduleStatus)) {
-            int pendingAssignments = queryInt(connection, """
-                    SELECT COUNT(*) FROM schedule_assignments
-                    WHERE schedule_id = ? AND status = 'PLANNED'
-                      AND has_attendance = FALSE AND work_date >= ?
-                    """, statement -> {
-                statement.setLong(1, scheduleId);
-                statement.setObject(2, VietnamDate.today());
-            });
-            if (pendingAssignments == 0) {
-                throw new IllegalArgumentException(
-                        "Lịch tuần đã được admin và toàn bộ nhân viên xác nhận nên không thể sửa.");
-            }
-        }
-    }
-
-    private void reopenStoreSchedule(Connection connection, long scheduleId) throws SQLException {
-        execute(connection, "UPDATE work_schedules SET status = 'DRAFT' WHERE schedule_id = ?",
-                statement -> statement.setLong(1, scheduleId));
-        execute(connection, """
-                UPDATE schedule_assignments
-                SET status = 'PLANNED'
-                WHERE schedule_id = ? AND status = 'CONFIRMED'
-                  AND has_attendance = FALSE AND work_date >= ?
-                """, statement -> {
-            statement.setLong(1, scheduleId);
-            statement.setObject(2, VietnamDate.today());
-        });
-    }
-
-    private void deleteStoreSchedule(long assignmentId) {
-        transaction(connection -> {
-            long scheduleId = findStoreScheduleId(connection, assignmentId);
-            lockStoreSchedule(connection, scheduleId);
-            try (PreparedStatement statement = connection.prepareStatement("""
-                    SELECT schedule_id, work_date, status, has_attendance
-                    FROM schedule_assignments
-                    WHERE assignment_id = ?
-                    FOR UPDATE
-                    """)) {
-                statement.setLong(1, assignmentId);
-                try (ResultSet resultSet = statement.executeQuery()) {
-                    if (!resultSet.next()) {
-                        throw new IllegalArgumentException("Không tìm thấy ca làm cần xóa.");
-                    }
-                    if (resultSet.getLong("schedule_id") != scheduleId
-                            || !List.of("PLANNED", "CONFIRMED").contains(resultSet.getString("status"))
-                            || resultSet.getBoolean("has_attendance")
-                            || resultSet.getDate("work_date").toLocalDate()
-                                    .isBefore(VietnamDate.today())) {
-                        throw new IllegalArgumentException("Chỉ được xóa ca ở trạng thái chờ.");
-                    }
-                }
-            }
-            requireOpenStoreSchedule(connection, scheduleId);
-            reopenStoreSchedule(connection, scheduleId);
-            execute(connection, "DELETE FROM schedule_assignments WHERE assignment_id = ?",
-                    statement -> statement.setLong(1, assignmentId));
-            return null;
-        });
     }
 
     // --- UC-04: Quản lý bảng chấm công ---
@@ -3521,14 +2991,12 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                        DATE_FORMAT(p.points_redemption_starts_at, '%Y-%m-%d'),
                        DATE_FORMAT(p.points_earning_ends_at, '%Y-%m-%d'),
                        DATE_FORMAT(p.ends_at, '%Y-%m-%d'), p.redemption_vnd_per_point,
-                       CASE WHEN p.is_active = 1 THEN 'CONFIRMED'
-                            WHEN TIME(p.ends_at) = ? THEN 'PENDING'
-                            ELSE 'DISABLED' END,
+                       IF(p.is_active, 'ACTIVE', 'INACTIVE'),
                        CONCAT(t.minimum_invoice_total_vnd, ':', t.points_rate_percent)
                 FROM promotions p
                 LEFT JOIN promotion_point_tiers t ON t.promotion_id = p.promotion_id
                 ORDER BY p.promotion_id, t.minimum_invoice_total_vnd
-                """, statement -> statement.setObject(1, PROMOTION_DRAFT_END));
+                """);
         Map<UUID, List<ModuleRow>> rowsByPromotion = new LinkedHashMap<>();
         for (ModuleRow joinedRow : joinedRows) {
             rowsByPromotion.computeIfAbsent(joinedRow.id(), ignored -> new ArrayList<>()).add(joinedRow);
@@ -3547,49 +3015,35 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
 
     private ModuleRow createPromotion(List<String> values) {
         requireSize("UC-18", values, 10);
-        PromotionStatus status = PromotionStatus.stored(values.get(9));
         long id = transaction(connection -> {
-            lockPromotionScheduling(connection);
             long promotionId = insert(connection, """
                     INSERT INTO promotions
                         (promotion_code, promotion_name, discount_percent, starts_at,
                          points_redemption_starts_at, points_earning_ends_at, ends_at,
                          redemption_vnd_per_point, is_active)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """, statement -> {
-                bindPromotion(statement, values, status == PromotionStatus.PENDING);
-                statement.setBoolean(9, status == PromotionStatus.CONFIRMED);
-            });
-            requireNoPromotionOverlap(connection, promotionId, VietnamDate.today());
+                    """, statement -> bindPromotion(statement, values));
             insertPromotionTiers(connection, promotionId, values.get(8));
             return promotionId;
         });
-        List<String> storedValues = new ArrayList<>(values);
-        storedValues.set(9, status.name());
-        return row(id, storedValues);
+        return row(id, values);
     }
 
     private ModuleRow updatePromotion(long id, List<String> values) {
         requireSize("UC-18", values, 10);
-        if (PromotionStatus.stored(values.get(9)) != PromotionStatus.PENDING) {
-            throw new IllegalArgumentException("Chỉ chương trình chờ xác nhận mới có thể chỉnh sửa.");
-        }
         transaction(connection -> {
-            lockPromotionScheduling(connection);
             try (PreparedStatement statement = connection.prepareStatement("""
                     UPDATE promotions SET promotion_code = ?, promotion_name = ?, discount_percent = ?,
                         starts_at = ?, points_redemption_starts_at = ?, points_earning_ends_at = ?,
-                        ends_at = ?, redemption_vnd_per_point = ?
-                    WHERE promotion_id = ? AND is_active = 0 AND TIME(ends_at) = ?
+                        ends_at = ?, redemption_vnd_per_point = ?, is_active = ?
+                    WHERE promotion_id = ?
                     """)) {
-                bindPromotion(statement, values, true);
-                statement.setLong(9, id);
-                statement.setObject(10, PROMOTION_DRAFT_END);
+                bindPromotion(statement, values);
+                statement.setLong(10, id);
                 if (statement.executeUpdate() != 1) {
-                    throw new IllegalArgumentException("Chỉ chương trình chờ xác nhận mới có thể chỉnh sửa.");
+                    throw new IllegalArgumentException("The selected program no longer exists.");
                 }
             }
-            requireNoPromotionOverlap(connection, id, VietnamDate.today());
             execute(connection, "DELETE FROM promotion_point_tiers WHERE promotion_id = ?",
                     statement -> statement.setLong(1, id));
             insertPromotionTiers(connection, id, values.get(8));
@@ -3599,110 +3053,40 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
     }
 
     @Override
-    public void confirmPromotion(UUID promotionId) {
+    public void deactivatePromotion(UUID promotionId, Optional<LocalDate> endOn) {
         requireAdministrator();
-        long id = numericId(promotionId);
-        transaction(connection -> {
-            lockPromotionScheduling(connection);
-            LocalDate today = VietnamDate.today();
-            // Extend a matching earning deadline while ends_at still holds the draft time.
-            int affected = execute(connection, """
-                    UPDATE promotions SET
-                        points_earning_ends_at = CASE WHEN points_earning_ends_at = ends_at
-                            THEN DATE_ADD(points_earning_ends_at, INTERVAL 1 SECOND) ELSE points_earning_ends_at END,
-                        ends_at = DATE_ADD(ends_at, INTERVAL 1 SECOND), is_active = 1
-                    WHERE promotion_id = ? AND is_active = 0 AND TIME(ends_at) = ? AND ends_at >= ?
-                    """, statement -> {
-                statement.setLong(1, id);
-                statement.setObject(2, PROMOTION_DRAFT_END);
-                statement.setObject(3, today.atStartOfDay());
-            });
-            if (affected != 1) {
-                throw new IllegalArgumentException(
-                        "Chương trình không còn ở trạng thái chờ xác nhận hoặc đã quá ngày kết thúc.");
-            }
-            requireNoPromotionOverlap(connection, id, today);
-            return null;
-        });
-    }
-
-    private static void lockPromotionScheduling(Connection connection) throws SQLException {
-        // The transaction owns this connection through commit. Closing it releases the MySQL lock.
-        try (PreparedStatement statement = connection.prepareStatement("""
-                SELECT GET_LOCK(CONCAT('nk-pharmacy-promotions:', LEFT(SHA2(DATABASE(), 256), 40)), 5)
-                """);
-             ResultSet result = statement.executeQuery()) {
-            if (!result.next() || result.getInt(1) != 1) {
-                throw new IllegalStateException("Chương trình đang được cập nhật. Vui lòng thử lại.");
-            }
+        if (endOn.isEmpty()) {
+            delete("UC-18", promotionId);
+            return;
         }
-    }
-
-    private static void requireNoPromotionOverlap(Connection connection, long promotionId, LocalDate today)
-            throws SQLException {
-        // Use a current read of both inclusive calendar-day windows before committing the change.
-        try (PreparedStatement statement = connection.prepareStatement("""
-                SELECT scheduled.promotion_code, DATE(scheduled.starts_at), DATE(scheduled.ends_at)
-                FROM promotions candidate
-                JOIN promotions scheduled ON scheduled.promotion_id <> candidate.promotion_id
-                    AND DATE(scheduled.starts_at) <= DATE(candidate.ends_at)
-                    AND DATE(scheduled.ends_at) >= DATE(candidate.starts_at)
-                WHERE candidate.promotion_id = ?
-                  AND ((candidate.is_active = 1 AND candidate.ends_at >= ?)
-                      OR (candidate.is_active = 0 AND TIME(candidate.ends_at) = ?))
-                  AND ((scheduled.is_active = 1 AND scheduled.ends_at >= ?)
-                      OR (scheduled.is_active = 0 AND TIME(scheduled.ends_at) = ?))
-                ORDER BY scheduled.starts_at, scheduled.promotion_id
-                LIMIT 1 FOR UPDATE
-                """)) {
-            statement.setLong(1, promotionId);
-            statement.setObject(2, today.atStartOfDay());
-            statement.setObject(3, PROMOTION_DRAFT_END);
-            statement.setObject(4, today.atStartOfDay());
-            statement.setObject(5, PROMOTION_DRAFT_END);
-            try (ResultSet result = statement.executeQuery()) {
-                if (result.next()) {
-                    throw new IllegalArgumentException(Localization.text("Khoảng ngày trùng với chương trình")
-                            + " " + result.getString(1) + " (" + result.getObject(2, LocalDate.class)
-                            + " – " + result.getObject(3, LocalDate.class) + ").");
-                }
-            }
-        }
-    }
-
-    @Override
-    public void disablePromotion(UUID promotionId) {
-        requireAdministrator();
         long id = numericId(promotionId);
-        int affected = execute("""
+        var endOfDay = endOn.orElseThrow().atTime(23, 59, 59);
+        execute("""
                 UPDATE promotions SET is_active = 0,
-                    ends_at = CASE WHEN TIME(ends_at) = ? THEN DATE_ADD(ends_at, INTERVAL 1 SECOND)
-                                  ELSE ends_at END
-                WHERE promotion_id = ? AND is_active = 1 AND ends_at >= ?
+                    points_earning_ends_at = CASE WHEN points_redemption_starts_at <= ?
+                        THEN LEAST(points_earning_ends_at, ?) ELSE points_earning_ends_at END,
+                    ends_at = CASE WHEN points_redemption_starts_at <= ?
+                        THEN LEAST(ends_at, ?) ELSE ends_at END
+                WHERE promotion_id = ?
                 """, statement -> {
-            statement.setObject(1, PROMOTION_DRAFT_END);
-            statement.setLong(2, id);
-            statement.setObject(3, VietnamDate.today().atStartOfDay());
+            statement.setObject(1, endOfDay);
+            statement.setObject(2, endOfDay);
+            statement.setObject(3, endOfDay);
+            statement.setObject(4, endOfDay);
+            statement.setLong(5, id);
         });
-        if (affected != 1) {
-            throw new IllegalArgumentException(
-                    "Chỉ chương trình đã xác nhận hoặc đang hoạt động mới có thể vô hiệu hóa.");
-        }
     }
 
-    private static void bindPromotion(PreparedStatement statement, List<String> values, boolean draft)
-            throws SQLException {
-        LocalDate earningEnd = LocalDate.parse(values.get(5));
-        LocalDate programEnd = LocalDate.parse(values.get(6));
-        LocalTime programEndTime = draft ? PROMOTION_DRAFT_END : PROMOTION_DAY_END;
+    private static void bindPromotion(PreparedStatement statement, List<String> values) throws SQLException {
         statement.setString(1, values.get(0));
         statement.setString(2, values.get(1));
         statement.setBigDecimal(3, promotionDecimal(values.get(2)));
         statement.setObject(4, LocalDate.parse(values.get(3)).atStartOfDay());
         statement.setObject(5, LocalDate.parse(values.get(4)).atStartOfDay());
-        statement.setObject(6, earningEnd.atTime(earningEnd.equals(programEnd) ? programEndTime : PROMOTION_DAY_END));
-        statement.setObject(7, programEnd.atTime(programEndTime));
+        statement.setObject(6, LocalDate.parse(values.get(5)).atTime(23, 59, 59));
+        statement.setObject(7, LocalDate.parse(values.get(6)).atTime(23, 59, 59));
         statement.setBigDecimal(8, promotionDecimal(values.get(7)));
+        statement.setBoolean(9, parseStatus(values.get(9)));
     }
 
     private static void insertPromotionTiers(Connection connection, long promotionId, String encodedTiers)

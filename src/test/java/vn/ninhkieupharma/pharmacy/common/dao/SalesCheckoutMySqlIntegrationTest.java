@@ -23,7 +23,6 @@ import vn.ninhkieupharma.pharmacy.domain.sales.SaleStockShortage;
 import java.math.BigDecimal;
 import java.sql.SQLException;
 import java.time.LocalDate;
-import java.time.YearMonth;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
@@ -35,7 +34,6 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -424,85 +422,6 @@ class SalesCheckoutMySqlIntegrationTest {
         assertThrows(IllegalStateException.class,
                 () -> checkout.completePendingSale(FIRST_STAFF, pending.id(), pending.revision(), request, quote));
 
-        assertEquals("PENDING", status(pending));
-        assertEquals(0, movementCount(pending));
-        assertUnchangedStockAndPoints();
-    }
-
-    @Test
-    void checksTheMinimumAgeAgainstTheCustomersBirthday() throws SQLException {
-        SaleLineRequest unrestricted = new SaleLineRequest(new UUID(ROW_ID_PREFIX, 2), BigDecimal.ONE, "", 1);
-        SaleOrderRequest request = order(0, unrestricted, line(1, 1));
-        schema.execute("UPDATE customers SET date_of_birth = NULL WHERE customer_id = 1");
-        schema.execute("UPDATE inventory_batches SET expiry_date = '9999-12-31' WHERE batch_id = 2");
-
-        assertEquals("PENDING", status(checkout.createPendingSale(FIRST_STAFF, request)));
-
-        schema.execute("UPDATE products SET minimum_age_years = 18 WHERE product_id = 1");
-        var missingBirthDate = assertThrows(IllegalArgumentException.class,
-                () -> checkout.createPendingSale(FIRST_STAFF, request));
-        assertTrue(missingBirthDate.getMessage().contains("Paracetamol 500 mg"));
-        assertTrue(missingBirthDate.getMessage().contains("18"));
-
-        LocalDate cutoff = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).minusYears(18);
-        schema.execute("UPDATE customers SET date_of_birth = '%s' WHERE customer_id = 1"
-                .formatted(cutoff.plusDays(1)));
-        var underAge = assertThrows(IllegalArgumentException.class,
-                () -> checkout.completeSale(FIRST_STAFF, request));
-        assertTrue(underAge.getMessage().contains("Paracetamol 500 mg"));
-        assertTrue(underAge.getMessage().contains("18"));
-        assertNotEquals(missingBirthDate.getMessage(), underAge.getMessage());
-        assertEquals(2, scalar("SELECT COUNT(*) FROM sales WHERE customer_id = ?", CUSTOMER.getLeastSignificantBits()));
-        assertUnchangedStockAndPoints();
-
-        schema.execute("UPDATE customers SET date_of_birth = '%s' WHERE customer_id = 1".formatted(cutoff));
-        assertEquals("PENDING", status(checkout.createPendingSale(FIRST_STAFF, request)));
-    }
-
-    @Test
-    void acceptsPartialBirthDatesOnlyWhenTheyConfirmTheMinimumAge() throws SQLException {
-        SaleOrderRequest request = order(0, line(1, 1));
-        LocalDate cutoff = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).minusYears(18);
-        schema.execute("UPDATE products SET minimum_age_years = 18 WHERE product_id = 1");
-        schema.execute("UPDATE customers SET date_of_birth = NULL, date_of_birth_year = %d WHERE customer_id = 1"
-                .formatted(cutoff.getYear() - 1));
-        assertEquals("PENDING", status(checkout.createPendingSale(FIRST_STAFF, request)));
-
-        YearMonth knownMonth = YearMonth.from(cutoff).minusMonths(1);
-        schema.execute("UPDATE customers SET date_of_birth_year = %d, date_of_birth_month = %d WHERE customer_id = 1"
-                .formatted(knownMonth.getYear(), knownMonth.getMonthValue()));
-        assertEquals("PENDING", status(checkout.createPendingSale(FIRST_STAFF, request)));
-
-        schema.execute("UPDATE customers SET date_of_birth_year = %d, date_of_birth_month = NULL WHERE customer_id = 1"
-                .formatted(cutoff.getYear()));
-        if (cutoff.getDayOfYear() == cutoff.lengthOfYear()) {
-            assertEquals("PENDING", status(checkout.createPendingSale(FIRST_STAFF, request)));
-        } else {
-            var error = assertThrows(IllegalArgumentException.class,
-                    () -> checkout.createPendingSale(FIRST_STAFF, request));
-            assertTrue(error.getMessage().contains("Paracetamol 500 mg"));
-            assertTrue(error.getMessage().contains("18"));
-        }
-    }
-
-    @Test
-    void rechecksAgeWhenTheMinimumIncreasesAfterAQuote() throws SQLException {
-        SaleOrderRequest request = order(0, line(1, 1));
-        LocalDate birthday = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh")).minusYears(18);
-        schema.execute("UPDATE customers SET date_of_birth = '%s' WHERE customer_id = 1".formatted(birthday));
-        schema.execute("UPDATE products SET minimum_age_years = 18 WHERE product_id = 1");
-        SalePendingOrder pending = checkout.createPendingSale(FIRST_STAFF, request);
-        SalePendingOrder saved = checkout.findPendingSale(pending.id());
-        SaleQuote quote = quote(pending, request);
-        schema.execute("UPDATE products SET minimum_age_years = 19 WHERE product_id = 1");
-
-        assertThrows(IllegalArgumentException.class,
-                () -> checkout.updatePendingSale(FIRST_STAFF, pending.id(), pending.revision(), request));
-        assertThrows(IllegalArgumentException.class, () -> quote(pending, request));
-        assertThrows(IllegalArgumentException.class,
-                () -> checkout.completePendingSale(FIRST_STAFF, pending.id(), pending.revision(), request, quote));
-
-        assertEquals(saved, checkout.findPendingSale(pending.id()));
         assertEquals("PENDING", status(pending));
         assertEquals(0, movementCount(pending));
         assertUnchangedStockAndPoints();

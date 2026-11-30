@@ -1,12 +1,10 @@
 package vn.ninhkieupharma.pharmacy.ui;
 
-import javafx.beans.binding.Bindings;
-import javafx.beans.property.ReadOnlyBooleanProperty;
-import javafx.beans.value.ObservableBooleanValue;
 import javafx.geometry.Pos;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Control;
+import javafx.scene.control.Label;
 import javafx.scene.control.RadioButton;
 import javafx.scene.control.TextField;
 import javafx.scene.control.ToggleGroup;
@@ -30,9 +28,6 @@ import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
-import static vn.ninhkieupharma.pharmacy.ui.PageRenderer.REQUIRED;
-import static vn.ninhkieupharma.pharmacy.ui.PageRenderer.formFieldLabel;
-
 final class CheckoutLineInstructions extends VBox {
     private final RadioButton prescribed;
     private final TextField doseAmount = new TextField();
@@ -53,8 +48,7 @@ final class CheckoutLineInstructions extends VBox {
                 ? prescribed : addOn);
         classification.selectedToggleProperty().addListener((observable, previous, selected) ->
                 onKindChanged.accept(kind()));
-        FlowPane kinds = new FlowPane(12, 6,
-                formFieldLabel(Localization.text("Loại thuốc"), prescribed, REQUIRED), prescribed, addOn);
+        FlowPane kinds = new FlowPane(12, 6, fieldLabel("Loại thuốc"), prescribed, addOn);
         kinds.getStyleClass().add("checkout-line-kind");
         kinds.setAlignment(Pos.CENTER_LEFT);
 
@@ -68,15 +62,10 @@ final class CheckoutLineInstructions extends VBox {
         doseUnit.setPrefWidth(128);
         doseTiming = doseOptions(DoseTiming.values(), dose.timing(), DoseTiming::label, "checkout-dose-timing");
         doseTiming.setPrefWidth(156);
-        var amountEntered = Bindings.createBooleanBinding(
-                () -> !doseAmount.getText().isBlank(), doseAmount.textProperty());
-        var unitSelected = Bindings.createBooleanBinding(
-                () -> doseUnit.getValue() != null && doseUnit.getValue().value() != null, doseUnit.valueProperty());
         FlowPane doseFields = new FlowPane(10, 8,
-                field("Liều mỗi lần", doseAmount, unitSelected),
-                field("Đơn vị liều", doseUnit, amountEntered), field("Cách dùng", doseTiming, null));
+                field("Liều mỗi lần", doseAmount), field("Đơn vị liều", doseUnit), field("Cách dùng", doseTiming));
 
-        FlowPane doseSessions = new FlowPane(12, 6, formFieldLabel(Localization.text("Buổi dùng"), null, null));
+        FlowPane doseSessions = new FlowPane(12, 6, fieldLabel("Buổi dùng"));
         doseSessions.getStyleClass().add("checkout-dose-sessions");
         doseSessions.setAlignment(Pos.CENTER_LEFT);
         for (DoseSession session : DoseSession.values()) {
@@ -91,11 +80,7 @@ final class CheckoutLineInstructions extends VBox {
         if (request.dosageInstructions() != null) {
             notes.setText(request.dosageInstructions());
         }
-        getChildren().addAll(kinds, doseFields, doseSessions, field("Hướng dẫn thêm", notes, null));
-    }
-
-    ReadOnlyBooleanProperty prescribedProperty() {
-        return prescribed.selectedProperty();
+        getChildren().addAll(kinds, doseFields, doseSessions, field("Hướng dẫn thêm", notes));
     }
 
     SaleLineKind kind() {
@@ -157,8 +142,16 @@ final class CheckoutLineInstructions extends VBox {
         return comboBox;
     }
 
-    private static VBox field(String title, Control control, ObservableBooleanValue required) {
-        return new VBox(4, formFieldLabel(Localization.text(title), control, required), control);
+    private static VBox field(String title, Control control) {
+        Label label = fieldLabel(title);
+        label.setLabelFor(control);
+        return new VBox(4, label, control);
+    }
+
+    private static Label fieldLabel(String title) {
+        Label label = new Label(Localization.text(title));
+        label.getStyleClass().add("field-label");
+        return label;
     }
 
     private record DoseOption<T>(T value, String label) {

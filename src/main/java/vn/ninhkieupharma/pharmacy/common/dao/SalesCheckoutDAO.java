@@ -4,7 +4,6 @@ import vn.ninhkieupharma.pharmacy.config.DatabaseConnection;
 import vn.ninhkieupharma.pharmacy.common.model.ModuleRow;
 import vn.ninhkieupharma.pharmacy.common.service.Localization;
 import vn.ninhkieupharma.pharmacy.domain.sales.AllergyMatcher;
-import vn.ninhkieupharma.pharmacy.domain.sales.CustomerBirthDate;
 import vn.ninhkieupharma.pharmacy.domain.sales.DoseInstructions;
 import vn.ninhkieupharma.pharmacy.domain.sales.DoseSession;
 import vn.ninhkieupharma.pharmacy.domain.sales.DoseTiming;
@@ -66,14 +65,14 @@ public final class SalesCheckoutDAO {
     }
 
     private record ProductState(
-            long id, String name, String unit, boolean prescriptionRequired, BigDecimal price, int minimumAge) {
+            long id, String name, String unit, boolean prescriptionRequired, BigDecimal price) {
     }
 
     private record Batch(long id, String code, String locationCode, String locationName,
                          LocalDate expiry, BigDecimal quantity) {
     }
 
-    private record CustomerState(long id, String name, long points, CustomerBirthDate birthDate) {
+    private record CustomerState(long id, String name, long points) {
     }
 
     private record Promotion(
@@ -295,14 +294,13 @@ public final class SalesCheckoutDAO {
         CustomerState customer = requireCustomer(connection, numericId(request.customerId().orElseThrow()));
         Map<Long, ProductState> products = loadProducts(connection, request.lines(), true);
         validatePrescription(request, products);
-        LocalDateTime soldAt = LocalDateTime.now(APP_ZONE);
-        validateMinimumAges(request.lines(), products, customer.birthDate(), soldAt.toLocalDate());
 
         List<SaleAllergyWarning> warnings = findAllergyWarnings(
                 connection, customer.id(),
                 request.lines().stream().map(line -> numericId(line.productId())).distinct().toList());
         List<BigDecimal> lineTotals = lineTotals(request.lines(), products);
         BigDecimal subtotal = subtotal(lineTotals);
+        LocalDateTime soldAt = LocalDateTime.now(APP_ZONE);
         List<SaleStockPreview.Pick> picks = requireInventory(
                 connection, request.lines(), products, soldAt.toLocalDate());
         Promotion promotion = findBestPromotion(connection, soldAt);
@@ -363,7 +361,6 @@ public final class SalesCheckoutDAO {
         Map<Long, ProductState> products = loadProducts(connection, request.lines(), true);
         validatePrescription(request, products);
         LocalDateTime createdAt = LocalDateTime.now(APP_ZONE);
-        validateMinimumAges(request.lines(), products, customer.birthDate(), createdAt.toLocalDate());
         requireInventory(connection, request.lines(), products, createdAt.toLocalDate());
         List<BigDecimal> lineTotals = lineTotals(request.lines(), products);
         BigDecimal subtotal = subtotal(lineTotals);
@@ -406,7 +403,6 @@ public final class SalesCheckoutDAO {
         Map<Long, ProductState> products = loadProducts(connection, request.lines(), true);
         validatePrescription(request, products);
         LocalDateTime updatedAt = LocalDateTime.now(APP_ZONE);
-        validateMinimumAges(request.lines(), products, customer.birthDate(), updatedAt.toLocalDate());
         requireInventory(connection, request.lines(), products, updatedAt.toLocalDate());
         List<BigDecimal> lineTotals = lineTotals(request.lines(), products);
         BigDecimal subtotal = subtotal(lineTotals);
@@ -669,8 +665,7 @@ public final class SalesCheckoutDAO {
 
     private static CustomerState requireCustomer(Connection connection, long customerId) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("""
-                SELECT customer_id, full_name, loyalty_points,
-                       date_of_birth, date_of_birth_year, date_of_birth_month
+                SELECT customer_id, full_name, loyalty_points
                 FROM customers
                 WHERE customer_id = ? AND is_active = 1 AND is_blocked = 0
                 FOR UPDATE
@@ -684,11 +679,7 @@ public final class SalesCheckoutDAO {
                 return new CustomerState(
                         resultSet.getLong("customer_id"),
                         resultSet.getString("full_name"),
-                        resultSet.getLong("loyalty_points"),
-                        new CustomerBirthDate(
-                                resultSet.getObject("date_of_birth", LocalDate.class),
-                                resultSet.getObject("date_of_birth_year", Integer.class),
-                                resultSet.getObject("date_of_birth_month", Integer.class)));
+                        resultSet.getLong("loyalty_points"));
             }
         }
     }
@@ -699,7 +690,7 @@ public final class SalesCheckoutDAO {
                 .distinct().sorted().toList();
         Map<Long, ProductState> products = new HashMap<>();
         try (PreparedStatement statement = connection.prepareStatement("""
-                SELECT product_id, product_name, unit_name, requires_prescription, selling_price, minimum_age_years
+                SELECT product_id, product_name, unit_name, requires_prescription, selling_price
                 FROM products
                 WHERE product_id = ? AND is_active = 1
                 """ + (lock ? "FOR UPDATE" : ""))) {
@@ -718,8 +709,7 @@ public final class SalesCheckoutDAO {
                     products.put(productId, new ProductState(
                             productId, resultSet.getString("product_name"),
                             resultSet.getString("unit_name"),
-                            resultSet.getBoolean("requires_prescription"), price,
-                            resultSet.getInt("minimum_age_years")));
+                            resultSet.getBoolean("requires_prescription"), price));
                 }
             }
         }
@@ -740,24 +730,6 @@ public final class SalesCheckoutDAO {
                 || blank(request.prescribingDoctor()))) {
             throw new IllegalArgumentException(Localization.text(
                     "Thuốc kê đơn yêu cầu mã toa, ngày kê hợp lệ và tên bác sĩ kê đơn."));
-        }
-    }
-
-    private static void validateMinimumAges(
-            List<SaleLineRequest> lines, Map<Long, ProductState> products,
-            CustomerBirthDate birthDate, LocalDate saleDate) {
-        for (SaleLineRequest line : lines) {
-            ProductState product = products.get(numericId(line.productId()));
-            switch (birthDate.minimumAgeEligibility(product.minimumAge(), saleDate)) {
-                case UNDERAGE -> throw new IllegalArgumentException(Localization.text(
-                        "Khách hàng chưa đủ tuổi dùng %s. Tuổi tối thiểu là %d.").formatted(
-                        product.name(), product.minimumAge()));
-                case UNVERIFIED -> throw new IllegalArgumentException(Localization.text(
-                        "Cần bổ sung ngày sinh của khách hàng để xác nhận đủ %d tuổi dùng %s.").formatted(
-                        product.minimumAge(), product.name()));
-                case ELIGIBLE -> {
-                }
-            }
         }
     }
 

@@ -5,14 +5,14 @@ import vn.ninhkieupharma.pharmacy.common.model.ModuleDefinition;
 import vn.ninhkieupharma.pharmacy.common.model.ModuleRow;
 import vn.ninhkieupharma.pharmacy.common.service.SingleModuleService;
 import vn.ninhkieupharma.pharmacy.common.service.Localization;
-import vn.ninhkieupharma.pharmacy.common.time.VietnamDate;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -26,21 +26,17 @@ public final class PromotionsLoyaltyService extends SingleModuleService {
 
     @Override
     public ModuleRow create(ModuleDefinition module, List<String> values) {
-        List<String> pending = pendingValues(values);
-        validateConfiguration(module, pending, true, null);
-        return super.create(module, pending);
+        validateConfiguration(module, values, true, null);
+        return super.create(module, values);
     }
 
     @Override
     public ModuleRow update(ModuleDefinition module, UUID rowId, List<String> values) {
-        List<String> pending = pendingValues(values);
+        requireValues(values);
         ModuleRow existing = findRow(module, rowId);
-        if (PromotionStatus.at(existing, VietnamDate.today()) != PromotionStatus.PENDING) {
-            throw new IllegalArgumentException("Chỉ chương trình chờ xác nhận mới có thể chỉnh sửa.");
-        }
-        boolean startDateChanged = !existing.values().get(3).equals(pending.get(3));
-        validateConfiguration(module, pending, startDateChanged, existing);
-        return super.update(module, rowId, pending);
+        boolean startDateChanged = !existing.values().get(3).equals(values.get(3));
+        validateConfiguration(module, values, startDateChanged, existing);
+        return super.update(module, rowId, values);
     }
 
     public void validateConfiguration(
@@ -50,27 +46,13 @@ public final class PromotionsLoyaltyService extends SingleModuleService {
 
     @Override
     public void delete(ModuleDefinition module, UUID rowId) {
-        if (PromotionStatus.at(findRow(module, rowId), VietnamDate.today()) != PromotionStatus.PENDING) {
-            throw new IllegalArgumentException("Chỉ chương trình chờ xác nhận mới có thể xóa.");
-        }
-        super.delete(module, rowId);
-    }
-
-    public void confirm(ModuleDefinition module, UUID rowId) {
         requirePromotionModule(module);
-        repository.confirmPromotion(rowId);
+        repository.deactivatePromotion(rowId, Optional.empty());
     }
 
-    public void disable(ModuleDefinition module, UUID rowId) {
+    public void finishImmediately(ModuleDefinition module, UUID rowId) {
         requirePromotionModule(module);
-        repository.disablePromotion(rowId);
-    }
-
-    private List<String> pendingValues(List<String> values) {
-        requireValues(values);
-        List<String> pending = new ArrayList<>(values);
-        pending.set(9, PromotionStatus.PENDING.name());
-        return pending;
+        repository.deactivatePromotion(rowId, Optional.of(LocalDate.now()));
     }
 
     private ModuleRow findRow(ModuleDefinition module, UUID rowId) {
@@ -102,7 +84,7 @@ public final class PromotionsLoyaltyService extends SingleModuleService {
         LocalDate redemptionStart = date(values.get(4), "Redemption start");
         LocalDate accrualEnd = date(values.get(5), "Accrual end");
         LocalDate redemptionEnd = date(values.get(6), "Redemption end");
-        LocalDate today = VietnamDate.today();
+        LocalDate today = LocalDate.now();
         if (validateStartDate && accrualStart.isBefore(today)) {
             throw new IllegalArgumentException("Accrual start date cannot be before today.");
         }
@@ -116,28 +98,14 @@ public final class PromotionsLoyaltyService extends SingleModuleService {
             throw new IllegalArgumentException("Redemption value per point must be greater than zero.");
         }
         validateTiers(values.get(8));
-        PromotionStatus.stored(values.get(9));
+        if (!Set.of("ACTIVE", "INACTIVE").contains(values.get(9).toUpperCase(Locale.ROOT))) {
+            throw new IllegalArgumentException("Program status must be ACTIVE or INACTIVE.");
+        }
 
         if (existing != null && !validateStartDate
                 && !existing.values().get(3).equals(values.get(3))) {
             throw new IllegalArgumentException("An accrual start date changed during validation.");
         }
-
-        UUID existingId = existing == null ? null : existing.id();
-        requireAvailableDates(module, accrualStart, redemptionEnd, existingId, today);
-    }
-
-    private void requireAvailableDates(
-            ModuleDefinition module, LocalDate accrualStart, LocalDate redemptionEnd, UUID existingId, LocalDate today) {
-        findAll(module).stream()
-                .filter(row -> !row.id().equals(existingId))
-                .filter(row -> PromotionStatus.reservesDatesIn(row, accrualStart, redemptionEnd, today))
-                .findFirst()
-                .ifPresent(row -> {
-                    List<String> values = row.values();
-                    throw new IllegalArgumentException(Localization.text("Khoảng ngày trùng với chương trình")
-                            + " " + values.get(0) + " (" + values.get(3) + " – " + values.get(6) + ").");
-                });
     }
 
     private void requirePromotionModule(ModuleDefinition module) {

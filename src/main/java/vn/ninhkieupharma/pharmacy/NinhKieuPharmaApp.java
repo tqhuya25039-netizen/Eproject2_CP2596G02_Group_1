@@ -39,13 +39,7 @@ public class NinhKieuPharmaApp extends Application {
             Alert alert = new Alert(Alert.AlertType.ERROR);
             alert.setTitle("Database schema incomplete");
             alert.setHeaderText("Cơ sở dữ liệu thiếu bảng hoặc cột cần thiết");
-            javafx.scene.control.TextArea details = new javafx.scene.control.TextArea(exception.getMessage());
-            details.setEditable(false);
-            details.setWrapText(true);
-            details.setPrefRowCount(9);
-            details.setPrefColumnCount(62);
-            alert.getDialogPane().setContent(details);
-            alert.getDialogPane().setMinWidth(560);
+            alert.setContentText(exception.getMessage());
             alert.showAndWait();
             Platform.exit();
             return;

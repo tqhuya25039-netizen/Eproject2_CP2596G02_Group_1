@@ -64,9 +64,7 @@ public abstract class AbstractFeatureModuleService implements FeatureModuleServi
     }
 
     private void validate(ModuleDefinition module, List<String> values) {
-        int expectedSize = "UC-01".equals(module.id()) && values.size() == 6
-                ? 6 : module.formFields().size();
-        if (values.size() != expectedSize) {
+        if (values.size() != module.formFields().size()) {
             throw new IllegalArgumentException(
                     Localization.text("Expected ") + module.formFields().size()
                             + Localization.text(" values."));

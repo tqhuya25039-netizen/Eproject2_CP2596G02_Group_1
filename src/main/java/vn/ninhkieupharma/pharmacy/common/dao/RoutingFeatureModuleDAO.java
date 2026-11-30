@@ -61,16 +61,6 @@ public final class RoutingFeatureModuleDAO implements FeatureModuleDAO {
         route(moduleId).delete(moduleId, rowId);
     }
 
-    @Override
-    public void confirmPromotion(UUID promotionId) {
-        route("UC-18").confirmPromotion(promotionId);
-    }
-
-    @Override
-    public void disablePromotion(UUID promotionId) {
-        route("UC-18").disablePromotion(promotionId);
-    }
-
     private FeatureModuleDAO route(String moduleId) {
         if (REPORT_MODULES.contains(moduleId)) {
             return reportDAO;
