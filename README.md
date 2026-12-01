@@ -4,7 +4,7 @@ A JavaFX pharmacy management application that uses MySQL to store staff, product
 
 ## Install on Windows x64
 
-1. Run `NinhKieuPharma-Setup-1.0.1-x64.exe`, then open **NinhKieuPharma** from the Start menu or desktop shortcut. The installer includes Java and JavaFX. The application requires access to a MySQL 8.0.16 or later server.
+1. Run `NinhKieuPharma-Setup-1.0.2-x64.exe`, then open **NinhKieuPharma** from the Start menu or desktop shortcut. The installer includes Java and JavaFX. The application requires access to a MySQL 8.0.16 or later server.
 2. On first launch, enter the MySQL host, port, username, and password. Select **Test Connection** to verify the connection and list the databases available to your MySQL account.
 3. Select **Use an existing database** to sign in with an existing application account. Select **Create a new database** to create the schema and initial administrator account. **Load sample data** is optional and disabled by default.
 

@@ -10,6 +10,7 @@ import vn.ninhkieupharma.pharmacy.domain.sales.DoseSession;
 import vn.ninhkieupharma.pharmacy.domain.sales.DoseTiming;
 import vn.ninhkieupharma.pharmacy.domain.sales.DoseUnit;
 import vn.ninhkieupharma.pharmacy.domain.sales.SaleAllergyWarning;
+import vn.ninhkieupharma.pharmacy.domain.sales.SaleAgeWarning;
 import vn.ninhkieupharma.pharmacy.domain.sales.SaleLineKind;
 import vn.ninhkieupharma.pharmacy.domain.sales.SaleLineRequest;
 import vn.ninhkieupharma.pharmacy.domain.sales.SaleOrderRequest;
@@ -37,6 +38,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -222,6 +224,11 @@ public final class SalesCheckoutDAO {
             String saleCode = lockPendingSale(connection, saleId, revision);
             PreparedSale sale = prepareSale(connection, saleCode, request);
             requireSameWarnings(sale.quote().warnings(), acceptedQuote.warnings());
+            if (!sale.quote().ageWarnings().equals(acceptedQuote.ageWarnings())) {
+                throw new IllegalStateException(Localization.text(
+                        "Thông tin tuổi của khách hàng hoặc yêu cầu tuổi tối thiểu đã thay đổi. "
+                                + "Hãy kiểm tra lại cảnh báo tuổi trước khi hoàn tất."));
+            }
             if (!sale.quote().amounts().equals(acceptedQuote.amounts())) {
                 throw new IllegalStateException(Localization.text(
                         "Số tiền hoặc điểm của đơn đã thay đổi. Kiểm tra lại số cần thu trước khi hoàn tất."));
@@ -296,7 +303,8 @@ public final class SalesCheckoutDAO {
         Map<Long, ProductState> products = loadProducts(connection, request.lines(), true);
         validatePrescription(request, products);
         LocalDateTime soldAt = LocalDateTime.now(APP_ZONE);
-        validateMinimumAges(request.lines(), products, customer.birthDate(), soldAt.toLocalDate());
+        List<SaleAgeWarning> ageWarnings = minimumAgeWarnings(
+                request.lines(), products, customer.birthDate(), soldAt.toLocalDate());
 
         List<SaleAllergyWarning> warnings = findAllergyWarnings(
                 connection, customer.id(),
@@ -331,7 +339,7 @@ public final class SalesCheckoutDAO {
                 saleCode, subtotal, pricing.promotionDiscount(), pricing.pointsDiscount(), pricing.total(),
                 pointsRedeemed, pointsEarned, remainingPoints, promotion == null ? "" : promotion.code());
         return new PreparedSale(customer, products, lineTotals, soldAt, promotion,
-                new SaleQuote(amounts, warnings, picks));
+                new SaleQuote(amounts, warnings, ageWarnings, picks));
     }
 
     private static SaleReceipt recordSale(
@@ -363,7 +371,6 @@ public final class SalesCheckoutDAO {
         Map<Long, ProductState> products = loadProducts(connection, request.lines(), true);
         validatePrescription(request, products);
         LocalDateTime createdAt = LocalDateTime.now(APP_ZONE);
-        validateMinimumAges(request.lines(), products, customer.birthDate(), createdAt.toLocalDate());
         requireInventory(connection, request.lines(), products, createdAt.toLocalDate());
         List<BigDecimal> lineTotals = lineTotals(request.lines(), products);
         BigDecimal subtotal = subtotal(lineTotals);
@@ -406,7 +413,6 @@ public final class SalesCheckoutDAO {
         Map<Long, ProductState> products = loadProducts(connection, request.lines(), true);
         validatePrescription(request, products);
         LocalDateTime updatedAt = LocalDateTime.now(APP_ZONE);
-        validateMinimumAges(request.lines(), products, customer.birthDate(), updatedAt.toLocalDate());
         requireInventory(connection, request.lines(), products, updatedAt.toLocalDate());
         List<BigDecimal> lineTotals = lineTotals(request.lines(), products);
         BigDecimal subtotal = subtotal(lineTotals);
@@ -743,22 +749,22 @@ public final class SalesCheckoutDAO {
         }
     }
 
-    private static void validateMinimumAges(
+    private static List<SaleAgeWarning> minimumAgeWarnings(
             List<SaleLineRequest> lines, Map<Long, ProductState> products,
             CustomerBirthDate birthDate, LocalDate saleDate) {
+        Map<Long, SaleAgeWarning> warnings = new LinkedHashMap<>();
         for (SaleLineRequest line : lines) {
             ProductState product = products.get(numericId(line.productId()));
-            switch (birthDate.minimumAgeEligibility(product.minimumAge(), saleDate)) {
-                case UNDERAGE -> throw new IllegalArgumentException(Localization.text(
-                        "Khách hàng chưa đủ tuổi dùng %s. Tuổi tối thiểu là %d.").formatted(
-                        product.name(), product.minimumAge()));
-                case UNVERIFIED -> throw new IllegalArgumentException(Localization.text(
-                        "Cần bổ sung ngày sinh của khách hàng để xác nhận đủ %d tuổi dùng %s.").formatted(
-                        product.minimumAge(), product.name()));
-                case ELIGIBLE -> {
-                }
+            CustomerBirthDate.AgeEligibility eligibility =
+                    birthDate.minimumAgeEligibility(product.minimumAge(), saleDate);
+            if (eligibility != CustomerBirthDate.AgeEligibility.ELIGIBLE) {
+                SaleAgeWarning.Status status = eligibility == CustomerBirthDate.AgeEligibility.UNDERAGE
+                        ? SaleAgeWarning.Status.UNDERAGE : SaleAgeWarning.Status.UNVERIFIED;
+                warnings.putIfAbsent(product.id(),
+                        new SaleAgeWarning(product.name(), product.minimumAge(), status));
             }
         }
+        return List.copyOf(warnings.values());
     }
 
     private static Promotion findBestPromotion(Connection connection, LocalDateTime now) throws SQLException {

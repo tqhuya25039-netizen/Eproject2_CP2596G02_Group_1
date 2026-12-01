@@ -118,6 +118,7 @@ public final class DatabaseConnection {
         properties.setProperty("user", settings.username());
         properties.setProperty("password", settings.password());
         properties.setProperty("characterEncoding", "UTF-8");
+        properties.setProperty("connectionCollation", "utf8mb4_unicode_ci");
         properties.setProperty("serverTimezone", "Asia/Ho_Chi_Minh");
         properties.setProperty("connectTimeout", "5000");
         properties.setProperty("socketTimeout", Integer.toString(socketTimeout));

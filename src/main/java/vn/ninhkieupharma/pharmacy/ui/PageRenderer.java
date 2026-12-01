@@ -86,6 +86,7 @@ import vn.ninhkieupharma.pharmacy.domain.sales.PromotionStatus;
 import vn.ninhkieupharma.pharmacy.domain.sales.PromotionsLoyaltyService;
 import vn.ninhkieupharma.pharmacy.domain.sales.CustomerBirthDate;
 import vn.ninhkieupharma.pharmacy.domain.sales.CustomerLoyaltyService;
+import vn.ninhkieupharma.pharmacy.domain.sales.SaleAgeWarning;
 import vn.ninhkieupharma.pharmacy.domain.sales.SaleAllergyWarning;
 import vn.ninhkieupharma.pharmacy.domain.sales.SaleLineKind;
 import vn.ninhkieupharma.pharmacy.domain.sales.SaleLineRequest;
@@ -6108,6 +6109,9 @@ public class PageRenderer {
                         doctor, clinic, diagnosis, summary, pending);
                 SaleQuote quote = salesService.quotePendingSale(
                         authenticatedUserId, pending.id(), pending.revision(), request);
+                if (!quote.ageWarnings().isEmpty()) {
+                    showSaleAgeWarnings(quote.ageWarnings(), summary.section().getScene().getWindow());
+                }
                 if (!quote.warnings().isEmpty() && !confirmAllergyWarnings(quote.warnings())) {
                     return;
                 }
@@ -6856,6 +6860,30 @@ public class PageRenderer {
         alert.getButtonTypes().setAll(ButtonType.CANCEL, ButtonType.OK);
         localizeSalesDialogButtons(alert);
         return alert.showAndWait().filter(ButtonType.OK::equals).isPresent();
+    }
+
+    private void showSaleAgeWarnings(List<SaleAgeWarning> warnings, javafx.stage.Window owner) {
+        Alert alert = new Alert(Alert.AlertType.WARNING);
+        alert.setTitle(Localization.text("Cảnh báo tuổi khách hàng"));
+        alert.setHeaderText(Localization.text("Đơn hàng có sản phẩm giới hạn độ tuổi."));
+        Label warningMessage = dialogErrorLabel();
+        warningMessage.setText(warnings.stream()
+                .map(warning -> switch (warning.status()) {
+                    case UNDERAGE -> Localization.text(
+                            "Khách hàng chưa đủ tuổi dùng %s. Tuổi tối thiểu là %d.").formatted(
+                            warning.productName(), warning.minimumAge());
+                    case UNVERIFIED -> Localization.text(
+                            "Chưa xác minh được tuổi khách hàng cho %s (tối thiểu %d tuổi). "
+                                    + "Vẫn có thể tiếp tục bán.").formatted(
+                            warning.productName(), warning.minimumAge());
+                })
+                .distinct()
+                .collect(java.util.stream.Collectors.joining("\n")));
+        alert.getDialogPane().setContent(warningMessage);
+        alert.getButtonTypes().setAll(ButtonType.OK);
+        alert.initOwner(owner);
+        localizeSalesDialogButtons(alert);
+        alert.showAndWait();
     }
 
     private boolean confirmSalePayment(SaleQuote quote, javafx.stage.Window owner) {

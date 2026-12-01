@@ -284,7 +284,7 @@ public final class DatabaseSetupDialog {
         stage.close();
     }
 
-    private static String connectionError(Throwable exception) {
+    static String connectionError(Throwable exception) {
         if (exception instanceof DatabaseConnection.MissingSchemaException) {
             return "This database is missing required tables or columns. Choose a compatible database or create a new one.";
         }
@@ -302,7 +302,8 @@ public final class DatabaseSetupDialog {
                 case 1044, 1142, 1227 -> "The MySQL account lacks permission for this operation.";
                 case 1045 -> "MySQL denied access. Check the MySQL username and password.";
                 case 1049 -> "Database not found. Check its name or create a new one.";
-                default -> "Could not complete database setup" + (code == 0 ? "." : " (MySQL error " + code + ").");
+                default -> "Could not complete database setup" + (code == 0 ? "." : " (MySQL error " + code + ")")
+                        + (sqlException.getMessage() == null ? "." : ": " + sqlException.getMessage());
             };
         }
         return "Could not complete database setup.";
