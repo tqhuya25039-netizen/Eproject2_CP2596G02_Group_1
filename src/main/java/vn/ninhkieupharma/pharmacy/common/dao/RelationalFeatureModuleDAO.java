@@ -57,6 +57,11 @@ import java.util.stream.Collectors;
 public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, InventoryWorkflowDAO {
     private static final long ROW_ID_PREFIX = 0x4e4b504841524d41L;
     private static final int MYSQL_ROW_IS_REFERENCED = 1451;
+    // The legacy schema has no acknowledgement status. These reserved prefixes keep
+    // the original note and distinguish a NULL note from a non-NULL note.
+    private static final int SCHEDULE_ACK_WITH_NOTE = 30;
+    private static final int SCHEDULE_ACK_WITHOUT_NOTE = 31;
+    private static final int SCHEDULE_NOTE_MAX_LENGTH = 255;
     private static final LocalTime PROMOTION_DAY_END = LocalTime.of(23, 59, 59);
     // Inactive promotions ending at this time are drafts. The date is unchanged.
     private static final LocalTime PROMOTION_DRAFT_END = LocalTime.of(23, 59, 58);
@@ -444,24 +449,28 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                                WHEN a.status IN ('COMPLETED', 'CANCELLED')
                                     OR a.has_attendance = TRUE OR a.work_date < ?
                                    THEN 'Đã qua'
-                               WHEN a.status = 'CONFIRMED' AND ws.status = 'PUBLISHED'
+                               WHEN (a.status = 'CONFIRMED' OR (a.status = 'PLANNED' AND %s))
+                                    AND ws.status = 'PUBLISHED'
                                     AND NOT EXISTS (
                                         SELECT 1
                                         FROM schedule_assignments pending
                                         WHERE pending.schedule_id = a.schedule_id
                                           AND pending.status = 'PLANNED'
+                                          AND NOT (%s)
                                           AND pending.has_attendance = FALSE
                                           AND pending.work_date >= ?
                                     )
                                    THEN 'Đã xác nhận'
                                ELSE 'Chờ'
                            END,
-                           COALESCE(a.note, '')
+                           COALESCE(%s, '')
                     FROM schedule_assignments a
                     JOIN employees e ON e.employee_id = a.employee_id
                     JOIN shifts s ON s.shift_id = a.shift_id
                     JOIN work_schedules ws ON ws.schedule_id = a.schedule_id
-                    """ + (actorRole == UserRole.STAFF
+                    """.formatted(scheduleAcknowledged("a.note"),
+                            scheduleAcknowledged("pending.note"), plainScheduleNote("a.note"))
+                    + (actorRole == UserRole.STAFF
                             ? " WHERE e.employee_id = " + actorUserId + "\n"
                             : "") + """
                     ORDER BY a.work_date, s.start_time, e.full_name
@@ -2501,7 +2510,7 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
             try (ResultSet resultSet = statement.executeQuery()) {
                 if (resultSet.next() && resultSet.getInt(1) > 0) {
                     throw new IllegalArgumentException(
-                            "Nhân viên đã đăng ký khung giờ rảnh bị trùng vào ngày " + date + ".");
+                            Localization.text("Nhân viên đã đăng ký khung giờ rảnh bị trùng vào ngày ") + date + ".");
                 }
             }
         }
@@ -2597,10 +2606,6 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
         LocalDate weekStart = workDate.minusDays(workDate.getDayOfWeek().getValue() - 1L);
         String shiftName = values.get(1).trim();
         String employeeName = values.get(2).trim();
-        String status = values.get(3).trim().toUpperCase(java.util.Locale.ROOT);
-        if (!List.of("PLANNED", "CONFIRMED", "COMPLETED", "CANCELLED").contains(status)) {
-            throw new IllegalArgumentException("Trạng thái lịch làm không hợp lệ.");
-        }
         String note = values.get(4).trim();
 
         long employeeId = resolveId("SELECT employee_id FROM employees WHERE full_name = ? ORDER BY employee_id", employeeName);
@@ -2788,7 +2793,8 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
             try (ResultSet resultSet = statement.executeQuery()) {
                 if (!resultSet.next()) {
                     throw new IllegalArgumentException(Localization.text(
-                            "Thiếu ca làm phù hợp trong bảng shifts. Cập nhật dữ liệu ca trong 01_schema_nkp_db.sql theo khung giờ 07:00–12:00, 12:00–17:00 và 17:00–22:00."));
+                            "Không tìm thấy ca đang hoạt động khớp với khung giờ đã cấu hình.")
+                            + " " + shift.startTime() + "–" + shift.endTime());
                 }
                 ResolvedStoreShift resolved = new ResolvedStoreShift(
                         resultSet.getLong("shift_id"), resultSet.getString("shift_name"));
@@ -2899,10 +2905,11 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                          JOIN work_schedules ws ON ws.schedule_id = a.schedule_id
                          WHERE a.assignment_id = ? AND a.employee_id = ?
                            AND a.status = 'PLANNED' AND a.has_attendance = FALSE
+                           AND NOT (%s)
                            AND a.work_date >= ?
                            AND ws.status = 'PUBLISHED'
                      )
-                     """)) {
+                     """.formatted(scheduleAcknowledged("a.note")))) {
             statement.setLong(1, numericAssignmentId);
             statement.setLong(2, actorUserId);
             statement.setObject(3, VietnamDate.today());
@@ -2918,6 +2925,7 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
     public void confirmEmployeeSchedule(UUID assignmentId) {
         requireStaffScheduleActor();
         long numericAssignmentId = numericId(assignmentId);
+        LocalDate today = VietnamDate.today();
         transaction(connection -> {
             long scheduleId = findStoreScheduleId(connection, numericAssignmentId);
             if (!"PUBLISHED".equals(lockStoreSchedule(connection, scheduleId))) {
@@ -2925,11 +2933,11 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                         "Chỉ xác nhận được sau khi admin xác nhận lịch cửa hàng.");
             }
             try (PreparedStatement statement = connection.prepareStatement("""
-                    SELECT schedule_id, status, work_date, has_attendance
+                    SELECT schedule_id, status, work_date, has_attendance, %s AS acknowledged
                     FROM schedule_assignments
                     WHERE assignment_id = ? AND employee_id = ?
                     FOR UPDATE
-                    """)) {
+                    """.formatted(scheduleAcknowledged("note")))) {
                 statement.setLong(1, numericAssignmentId);
                 statement.setLong(2, actorUserId);
                 try (ResultSet resultSet = statement.executeQuery()) {
@@ -2938,23 +2946,38 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                     }
                     if (resultSet.getLong("schedule_id") != scheduleId
                             || !"PLANNED".equals(resultSet.getString("status"))
+                            || resultSet.getBoolean("acknowledged")
                             || resultSet.getBoolean("has_attendance")
-                            || resultSet.getDate("work_date").toLocalDate()
-                                    .isBefore(VietnamDate.today())) {
+                            || resultSet.getDate("work_date").toLocalDate().isBefore(today)) {
                         throw new IllegalArgumentException("Ca làm này không còn ở trạng thái chờ xác nhận.");
                     }
                 }
             }
-            execute(connection, """
-                    UPDATE schedule_assignments
-                    SET status = 'CONFIRMED'
+            String pendingAssignments = """
                     WHERE schedule_id = ? AND employee_id = ? AND status = 'PLANNED'
                       AND has_attendance = FALSE AND work_date >= ?
-                    """, statement -> {
+                      AND NOT (%s)
+                    """.formatted(scheduleAcknowledged("note"));
+            Binder pendingEmployee = statement -> {
                 statement.setLong(1, scheduleId);
                 statement.setLong(2, actorUserId);
-                statement.setObject(3, VietnamDate.today());
+                statement.setObject(3, today);
+            };
+            int fullNotes = queryInt(connection, "SELECT COUNT(*) FROM schedule_assignments "
+                    + pendingAssignments + "AND CHAR_LENGTH(note) >= ?", statement -> {
+                pendingEmployee.bind(statement);
+                statement.setInt(4, SCHEDULE_NOTE_MAX_LENGTH);
             });
+            if (fullNotes > 0) {
+                throw new IllegalArgumentException(Localization.text(
+                        "Hãy nhờ quản trị viên rút gọn ghi chú ca làm còn tối đa 254 ký tự rồi xác nhận lại."));
+            }
+            execute(connection, """
+                    UPDATE schedule_assignments
+                    SET note = CASE WHEN note IS NULL THEN CHAR(%d USING utf8mb4)
+                                    ELSE CONCAT(CHAR(%d USING utf8mb4), note) END
+                    """.formatted(SCHEDULE_ACK_WITHOUT_NOTE, SCHEDULE_ACK_WITH_NOTE)
+                    + pendingAssignments, pendingEmployee);
             return null;
         });
     }
@@ -2990,6 +3013,16 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
             throw new SecurityException(Localization.text(
                     "Chỉ nhân viên được xác nhận lịch làm của chính mình."));
         }
+    }
+
+    private static String scheduleAcknowledged(String noteColumn) {
+        return "COALESCE(ASCII(%s), 0) IN (%d, %d)".formatted(
+                noteColumn, SCHEDULE_ACK_WITH_NOTE, SCHEDULE_ACK_WITHOUT_NOTE);
+    }
+
+    private static String plainScheduleNote(String noteColumn) {
+        return "CASE ASCII(%s) WHEN %d THEN SUBSTRING(%s, 2) WHEN %d THEN NULL ELSE %s END".formatted(
+                noteColumn, SCHEDULE_ACK_WITH_NOTE, noteColumn, SCHEDULE_ACK_WITHOUT_NOTE, noteColumn);
     }
 
     private int queryInt(Connection connection, String sql, Binder binder) throws SQLException {
@@ -3040,7 +3073,8 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                     SELECT COUNT(*) FROM schedule_assignments
                     WHERE schedule_id = ? AND status = 'PLANNED'
                       AND has_attendance = FALSE AND work_date >= ?
-                    """, statement -> {
+                      AND NOT (%s)
+                    """.formatted(scheduleAcknowledged("note")), statement -> {
                 statement.setLong(1, scheduleId);
                 statement.setObject(2, VietnamDate.today());
             });
@@ -3056,10 +3090,10 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                 statement -> statement.setLong(1, scheduleId));
         execute(connection, """
                 UPDATE schedule_assignments
-                SET status = 'PLANNED'
-                WHERE schedule_id = ? AND status = 'CONFIRMED'
+                SET status = 'PLANNED', note = %s
+                WHERE schedule_id = ? AND (status = 'CONFIRMED' OR (status = 'PLANNED' AND %s))
                   AND has_attendance = FALSE AND work_date >= ?
-                """, statement -> {
+                """.formatted(plainScheduleNote("note"), scheduleAcknowledged("note")), statement -> {
             statement.setLong(1, scheduleId);
             statement.setObject(2, VietnamDate.today());
         });
@@ -3176,8 +3210,9 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
             ps.setObject(3, workDate);
             try (ResultSet rs = ps.executeQuery()) {
                 if (!rs.next()) {
-                    throw new IllegalArgumentException("Không tìm thấy ca được phân phù hợp cho nhân viên "
-                            + employeeName + " vào ngày " + workDate + ".");
+                    throw new IllegalArgumentException(Localization.text(
+                            "Không tìm thấy ca được phân phù hợp cho nhân viên %s vào ngày %s.")
+                            .formatted(employeeName, workDate));
                 }
                 long assignmentId = rs.getLong(1);
                 if (rs.next()) {
@@ -3192,7 +3227,8 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
         try {
             return LocalDate.parse(raw.trim());
         } catch (java.time.format.DateTimeParseException e) {
-            throw new IllegalArgumentException(label + " phải đúng định dạng YYYY-MM-DD (ví dụ: 2026-11-20).");
+            throw new IllegalArgumentException(Localization.text(
+                    "%s phải đúng định dạng YYYY-MM-DD (ví dụ: 2026-11-20).").formatted(Localization.text(label)));
         }
     }
 
@@ -3202,7 +3238,8 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
             if (trimmed.length() == 5) trimmed += ":00";
             return java.time.LocalTime.parse(trimmed);
         } catch (java.time.format.DateTimeParseException e) {
-            throw new IllegalArgumentException(label + " phải đúng định dạng HH:mm (ví dụ: 08:00).");
+            throw new IllegalArgumentException(Localization.text(
+                    "%s phải đúng định dạng HH:mm (ví dụ: 08:00).").formatted(Localization.text(label)));
         }
     }
 
@@ -4117,8 +4154,8 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
             case "active", "true", "yes", "có", "đang hoạt động", "đang bán", "đang hợp tác" -> true;
             case "inactive", "false", "no", "không", "ngừng hoạt động", "ngừng bán", "tạm ngưng",
                     "ngừng hợp tác" -> false;
-            default -> throw new IllegalArgumentException(
-                    "Trạng thái không hợp lệ: \"" + value + "\". Nhập ACTIVE hoặc INACTIVE.");
+            default -> throw new IllegalArgumentException(Localization.text(
+                    "Trạng thái không hợp lệ: \"%s\". Nhập ACTIVE hoặc INACTIVE.").formatted(value));
         };
     }
 
@@ -4127,8 +4164,8 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
         return switch (normalized) {
             case "yes", "true", "required", "có", "kê đơn" -> true;
             case "no", "false", "không", "không kê đơn" -> false;
-            default -> throw new IllegalArgumentException(
-                    "Giá trị \"Kê đơn\" không hợp lệ: \"" + value + "\". Nhập Có hoặc Không.");
+            default -> throw new IllegalArgumentException(Localization.text(
+                    "Giá trị \"Kê đơn\" không hợp lệ: \"%s\". Nhập Có hoặc Không.").formatted(value));
         };
     }
 

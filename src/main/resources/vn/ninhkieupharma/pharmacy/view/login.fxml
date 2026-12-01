@@ -26,7 +26,7 @@
             <Label fx:id="inventoryBenefitLabel" text="Theo dõi sản phẩm và tồn kho" styleClass="login-benefit"/>
             <Label fx:id="salesBenefitLabel" text="Bán hàng và chăm sóc khách hàng" styleClass="login-benefit"/>
         </VBox>
-        <Label fx:id="sampleNoteLabel" text="Có dữ liệu mẫu để xem trước giao diện — không lưu dữ liệu thật"
+        <Label fx:id="sampleNoteLabel" text="Dữ liệu nghiệp vụ được lưu trong cơ sở dữ liệu MySQL đã cấu hình."
                styleClass="login-note" wrapText="true"/>
         <Button fx:id="languageButton" text="English" onAction="#handleToggleLanguage"
                 styleClass="button-secondary"/>
@@ -60,7 +60,7 @@
                    styleClass="form-error" wrapText="true"/>
             <Button fx:id="loginButton" text="Đăng nhập" onAction="#handleLogin"
                     maxWidth="Infinity" styleClass="button-primary login-submit"/>
-            <Label fx:id="helperLabel" text="Thông tin đăng nhập được xác thực với tài khoản đã lưu trong MySQL."
+            <Label fx:id="helperLabel" text="Dùng tài khoản được cấp trong cơ sở dữ liệu đã chọn."
                    styleClass="helper-text" wrapText="true"/>
         </VBox>
     </VBox>

@@ -18,6 +18,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -59,6 +60,15 @@ class PageRendererTest {
         assertTrue(lines.get(0).contains("(USD)"));
         assertEquals("2026-11,2,5.00,0.10,2.50", lines.get(1));
         assertEquals("125000", rows.getFirst().values().get(2));
+    }
+
+    @Test
+    void parsesOptionalSalesReportAmountsWithVietnameseThousandsSeparators() {
+        assertNull(PageRenderer.parseReportAmount(" "));
+        assertEquals(new BigDecimal("1000000"), PageRenderer.parseReportAmount("1.000.000"));
+        assertEquals(new BigDecimal("500000"), PageRenderer.parseReportAmount("500,000"));
+        assertThrows(IllegalArgumentException.class, () -> PageRenderer.parseReportAmount("1.5"));
+        assertThrows(IllegalArgumentException.class, () -> PageRenderer.parseReportAmount("-1"));
     }
 
     @Test
@@ -276,6 +286,30 @@ class PageRendererTest {
         String csv = Files.readString(file);
         assertTrue(csv.contains("Thời điểm,Sản phẩm / lô,Loại biến động"));
         assertTrue(csv.contains("\"Paracetamol, lô \"\"A\"\"\""));
+    }
+
+    @Test
+    void englishAttendanceCsvTranslatesSystemValuesAndKeepsEmployeeNames(@TempDir Path tempDir)
+            throws Exception {
+        var module = ModuleCatalog.MODULES.stream()
+                .filter(candidate -> candidate.id().equals("UC-06")).findFirst().orElseThrow();
+        var rows = List.of(new ModuleRow(UUID.randomUUID(),
+                List.of("Nguyễn Thị An", "Ca sang (2026-11-23)", "08:00 - 12:00",
+                        "08:09 - Chưa ra", "Đi muộn 9 phút")));
+        Path csv = tempDir.resolve("attendance.csv");
+        boolean originalLanguage = Localization.isEnglish();
+        if (!originalLanguage) {
+            Localization.toggleLanguage();
+        }
+        try {
+            PageRenderer.writeCsvReport(csv, Localization.localize(module), rows);
+            assertEquals("Nguyễn Thị An,Morning shift (2026-11-23),08:00 - 12:00,08:09 - Not clocked out,9 min late",
+                    Files.readAllLines(csv).get(1));
+        } finally {
+            if (!originalLanguage) {
+                Localization.toggleLanguage();
+            }
+        }
     }
 
     @Test

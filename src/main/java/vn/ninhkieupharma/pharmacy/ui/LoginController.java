@@ -124,7 +124,7 @@ public class LoginController {
         inventoryBenefitLabel.setText(Localization.text("Theo dõi sản phẩm và tồn kho"));
         salesBenefitLabel.setText(Localization.text("Bán hàng và chăm sóc khách hàng"));
         sampleNoteLabel.setText(Localization.text(
-                "Dữ liệu nghiệp vụ được lưu trong MySQL trên máy chủ cục bộ."));
+                "Dữ liệu nghiệp vụ được lưu trong cơ sở dữ liệu MySQL đã cấu hình."));
         welcomeLabel.setText(Localization.text("Chào mừng trở lại"));
         loginSubtitleLabel.setText(Localization.text("Đăng nhập để tiếp tục làm việc"));
         usernameLabel.setText(Localization.text("Tên đăng nhập"));
@@ -132,11 +132,14 @@ public class LoginController {
         passwordVisibilityButton.setText(Localization.text(
                 visiblePasswordField.isVisible() ? "Ẩn" : "Hiện"));
         helperLabel.setText(Localization.text(
-                "Tài khoản quản trị: admin_demo · Đặt mật khẩu lần đầu qua PHARMACY_SAMPLE_ADMIN_PASSWORD."));
+                "Dùng tài khoản được cấp trong cơ sở dữ liệu đã chọn."));
         usernameField.setPromptText(Localization.text("Nhập tên đăng nhập"));
         passwordField.setPromptText(Localization.text("Nhập mật khẩu"));
+        visiblePasswordField.setPromptText(passwordField.getPromptText());
         loginButton.setText(Localization.text("Đăng nhập"));
         languageButton.setText(Localization.languageButtonText());
+        languageButton.setVisible(Localization.canSwitchLanguage());
+        languageButton.setManaged(Localization.canSwitchLanguage());
 
         if (usernameField.getScene() != null
                 && usernameField.getScene().getWindow() instanceof Stage stage) {

@@ -449,6 +449,8 @@ public class MainController {
         demoBadgeLabel.setText(Localization.text("MYSQL"));
         logoutButton.setText(Localization.text("Đăng xuất"));
         languageButton.setText(Localization.languageButtonText());
+        languageButton.setVisible(Localization.canSwitchLanguage());
+        languageButton.setManaged(Localization.canSwitchLanguage());
         roleLabel.setText(role.displayName());
         if (exchangeRateService != null) {
             updateExchangeRateStatus(exchangeRateService.snapshot());

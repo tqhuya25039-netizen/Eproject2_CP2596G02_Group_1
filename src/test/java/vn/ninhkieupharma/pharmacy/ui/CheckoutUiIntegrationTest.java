@@ -45,6 +45,7 @@ import vn.ninhkieupharma.pharmacy.domain.sales.SaleStockPreview;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -113,6 +114,7 @@ class CheckoutUiIntegrationTest {
         try {
             page.applyCss();
             page.layout();
+            assertNull(page.lookup("#invoice-filter-period"));
             var prescription = (TitledPane) page.lookup("#checkout-prescription");
             var medications = page.lookup("#checkout-medications");
             assertTrue(prescription.isExpanded());
@@ -286,11 +288,102 @@ class CheckoutUiIntegrationTest {
             assertEquals("VOIDED", orders.getItems().getFirst().values().get(5));
             assertEquals("Voided", orders.getColumns().get(5).getCellData(0));
             assertTrue(button(page, "Cancel pending order").isDisabled());
+            exerciseAdminInvoiceFilters(stage, repository);
             exerciseReport(stage, repository);
             PromotionUiSmoke.exercisePromotionForm();
         } finally {
             stage.close();
         }
+    }
+
+    private static void exerciseAdminInvoiceFilters(Stage stage, CheckoutRepository repository) {
+        repository.invoiceRows = new ArrayList<>(List.of(
+                invoice("HD-00", "2026-09-27 23:59", "Uyên", "Đào Tùng", "250000"),
+                invoice("HD-01", "2026-09-28 00:00", "Nguyễn Minh Châu", "Trần Ánh", "100000"),
+                invoice("HD-02", "2026-09-30 23:59", "Nguyễn Minh Châu", "Trần Ánh", "200000"),
+                invoice("HD-03", "2026-10-01 12:00", "Nguyễn Minh Châu", "Trần Ánh", "99999"),
+                invoice("HD-04", "2026-10-04 23:59", "Nguyễn Minh Châu", "Trần Ánh", "170000"),
+                invoice("HD-05", "2026-10-05 00:00", "Nguyễn Minh Châu", "Trần Ánh", "150000"),
+                invoice("HD-06", "2026-09-29 09:30", "Walk-in", "Trần Ánh", "150000"),
+                invoice("HD-07", "2026-10-02 14:30", "Nguyễn Minh Châu", "Đào Tùng", "150000"),
+                invoice("HD-08", "2026-12-31 23:59", "Uyên", "Đào Tùng", "170000"),
+                invoice("HD-09", "2027-01-01 00:00", "Uyên", "Đào Tùng", "123000")));
+        PageRenderer renderer = new PageRenderer(
+                new FeatureServices(repository), new ExchangeRateService(), 1, UserRole.ADMIN);
+        var sales = ModuleCatalog.MODULES.stream()
+                .filter(module -> module.id().equals("UC-17")).findFirst().orElseThrow();
+        Parent page = (Parent) renderer.render(Localization.localize(sales));
+        stage.getScene().setRoot(page);
+        page.applyCss();
+        page.layout();
+
+        TableView<?> invoices = (TableView<?>) page.lookup(".data-table");
+        ComboBox<?> period = (ComboBox<?>) page.lookup("#invoice-filter-period");
+        DatePicker from = (DatePicker) page.lookup("#invoice-filter-from");
+        DatePicker to = (DatePicker) page.lookup("#invoice-filter-to");
+        DatePicker anchor = (DatePicker) page.lookup("#invoice-filter-date");
+        TextField employee = (TextField) page.lookup("#invoice-filter-employee");
+        TextField customer = (TextField) page.lookup("#invoice-filter-customer");
+        TextField minimum = (TextField) page.lookup("#invoice-filter-minimum-total");
+        TextField maximum = (TextField) page.lookup("#invoice-filter-maximum-total");
+        Button apply = (Button) page.lookup("#invoice-filter-apply");
+        Button reset = (Button) page.lookup("#invoice-filter-reset");
+        assertEquals(10, invoices.getItems().size());
+
+        selectReportPeriod(period, "Khoảng ngày");
+        from.setValue(LocalDate.of(2026, 9, 28));
+        to.setValue(LocalDate.of(2026, 10, 4));
+        employee.setText("TRAN ANH");
+        customer.setText("minh chau");
+        minimum.setText("100.000");
+        maximum.setText("200,000");
+        apply.fire();
+        assertEquals(List.of("HD-01", "HD-02", "HD-04"), invoiceCodes(invoices));
+
+        maximum.setText("99.000");
+        apply.fire();
+        assertEquals(List.of("HD-01", "HD-02", "HD-04"), invoiceCodes(invoices));
+        repository.invoiceRows.add(invoice(
+                "HD-10", "2026-10-03 10:00", "Nguyễn Minh Châu", "Trần Ánh", "180000"));
+        button(page, "Làm mới").fire();
+        assertEquals(List.of("HD-01", "HD-02", "HD-04", "HD-10"), invoiceCodes(invoices));
+
+        reset.fire();
+        assertEquals(11, invoices.getItems().size());
+        minimum.setText("200.000");
+        apply.fire();
+        assertEquals(List.of("HD-00", "HD-02"), invoiceCodes(invoices));
+
+        reset.fire();
+        selectReportPeriod(period, "Tuần");
+        anchor.setValue(LocalDate.of(2026, 10, 1));
+        apply.fire();
+        assertEquals(List.of("HD-01", "HD-02", "HD-03", "HD-04", "HD-06", "HD-07", "HD-10"),
+                invoiceCodes(invoices));
+        selectReportPeriod(period, "Tháng");
+        anchor.setValue(LocalDate.of(2026, 10, 1));
+        apply.fire();
+        assertEquals(List.of("HD-03", "HD-04", "HD-05", "HD-07", "HD-10"), invoiceCodes(invoices));
+        selectReportPeriod(period, "Quý");
+        anchor.setValue(LocalDate.of(2026, 10, 1));
+        apply.fire();
+        assertEquals(List.of("HD-03", "HD-04", "HD-05", "HD-07", "HD-08", "HD-10"),
+                invoiceCodes(invoices));
+
+        ((TextField) page.lookup("#invoice-search")).setText(" hd-08 ");
+        apply.fire();
+        assertEquals(List.of("HD-08"), invoiceCodes(invoices));
+        reset.fire();
+        assertEquals(11, invoices.getItems().size());
+    }
+
+    private static ModuleRow invoice(String code, String date, String customer, String employee, String total) {
+        return new ModuleRow(UUID.randomUUID(), List.of(code, date, customer, employee, total, "COMPLETED"));
+    }
+
+    private static List<String> invoiceCodes(TableView<?> table) {
+        return table.getItems().stream().map(ModuleRow.class::cast)
+                .map(row -> row.values().getFirst()).sorted().toList();
     }
 
     private static void exerciseReport(Stage stage, FeatureModuleDAO repository) {
@@ -457,9 +550,13 @@ class CheckoutUiIntegrationTest {
         private SalePendingOrder pending;
         private String status;
         private String saveError;
+        private List<ModuleRow> invoiceRows;
 
         @Override
         public List<ModuleRow> findAll(String moduleId) {
+            if ("UC-17".equals(moduleId) && invoiceRows != null) {
+                return List.copyOf(invoiceRows);
+            }
             return pending == null ? List.of() : List.of(new ModuleRow(pending.id(),
                     List.of(pending.saleCode(), "2026-11-24 12:00", "Customer", "Staff",
                             pending.subtotal().toPlainString(), status)));

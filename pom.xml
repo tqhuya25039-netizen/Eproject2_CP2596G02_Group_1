@@ -5,7 +5,7 @@
 
     <groupId>vn.ninhkieupharma</groupId>
     <artifactId>pharmacy-management</artifactId>
-    <version>1.0.0</version>
+    <version>1.0.1</version>
     <name>Ninh Kieu Pharma</name>
 
     <properties>
@@ -44,6 +44,19 @@
     </dependencies>
 
     <build>
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+            </resource>
+            <resource>
+                <directory>environment</directory>
+                <targetPath>database</targetPath>
+                <includes>
+                    <include>01_schema_nkp_db.sql</include>
+                    <include>02_seed_nkp_db.sql</include>
+                </includes>
+            </resource>
+        </resources>
         <plugins>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>

@@ -9,9 +9,7 @@ public final class DatabaseConnection {
     private static final String SCHEMA_MISMATCH_PREFIX = "Database schema is missing required";
     private static final String SCHEMA_SETUP_HINT = "Initialize a new database with "
             + "environment/01_schema_nkp_db.sql and set PHARMACY_DB_NAME to its name.";
-    private static final String DEFAULT_HOST = "127.0.0.1";
-    private static final int DEFAULT_PORT = 3306;
-    private static final String DEFAULT_DATABASE = "nkp_db";
+    private static volatile DatabaseSettings selectedSettings;
     private static final java.util.Set<String> REQUIRED_TABLES = java.util.Set.of(
             "roles", "employees", "shifts", "employee_availabilities",
             "work_schedules", "schedule_assignments",
@@ -38,8 +36,11 @@ public final class DatabaseConnection {
     }
 
     public static void verifySchema() throws SQLException {
-        String database = databaseName();
-        try (Connection connection = getConnection()) {
+        verifySchema(currentSettings());
+    }
+
+    static void verifySchema(DatabaseSettings settings) throws SQLException {
+        try (Connection connection = open(settings, true)) {
             java.util.Set<String> found = new java.util.HashSet<>();
             try (var statement = connection.createStatement();
                  var resultSet = statement.executeQuery(
@@ -79,10 +80,9 @@ public final class DatabaseConnection {
             if (exception.getMessage() != null && exception.getMessage().startsWith(SCHEMA_MISMATCH_PREFIX)) {
                 throw exception;
             }
-            throw new SQLException("Could not connect to database `" + database
+            throw new SQLException("Could not connect to database `" + settings.database()
                     + "`. Check that MySQL is running and the connection settings are correct. "
-                    + SCHEMA_SETUP_HINT,
-                    exception);
+                    + SCHEMA_SETUP_HINT, exception.getSQLState(), exception.getErrorCode(), exception);
         }
     }
 
@@ -93,47 +93,35 @@ public final class DatabaseConnection {
     }
 
     public static Connection getConnection() throws SQLException {
-        String database = databaseName();
-        return DriverManager.getConnection(serverUrl() + database + connectionParameters(), credentials());
+        return open(currentSettings(), true, 0);
     }
 
-    private static String databaseName() throws SQLException {
-        String database = setting("PHARMACY_DB_NAME", DEFAULT_DATABASE);
-        if (!database.matches("[A-Za-z0-9_]+")) {
-            throw new SQLException("PHARMACY_DB_NAME may contain only letters, numbers, and underscores.");
+    public static void useSettings(DatabaseSettings settings) {
+        selectedSettings = java.util.Objects.requireNonNull(settings);
+    }
+
+    private static DatabaseSettings currentSettings() {
+        DatabaseSettings settings = selectedSettings;
+        return settings == null ? DatabaseSettings.fromEnvironment() : settings;
+    }
+
+    static Connection open(DatabaseSettings settings, boolean useDatabase) throws SQLException {
+        return open(settings, useDatabase, 30_000);
+    }
+
+    private static Connection open(DatabaseSettings settings, boolean useDatabase, int socketTimeout) throws SQLException {
+        String url = "jdbc:mysql://" + settings.host() + ":" + settings.port() + "/";
+        if (useDatabase) {
+            url += settings.database();
         }
-        return database;
-    }
-
-    private static String serverUrl() {
-        String host = setting("PHARMACY_DB_HOST", DEFAULT_HOST);
-        int port;
-        try {
-            port = Integer.parseInt(setting("PHARMACY_DB_PORT", Integer.toString(DEFAULT_PORT)));
-        } catch (NumberFormatException exception) {
-            throw new IllegalStateException("PHARMACY_DB_PORT must be a valid TCP port.", exception);
-        }
-        if (!host.matches("[A-Za-z0-9.-]+") || port < 1 || port > 65535) {
-            throw new IllegalStateException("Configure a valid PHARMACY_DB_HOST and PHARMACY_DB_PORT.");
-        }
-        return "jdbc:mysql://" + host + ":" + port + "/";
-    }
-
-    private static String connectionParameters() {
-        return "?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Ho_Chi_Minh";
-    }
-
-    private static Properties credentials() {
         Properties properties = new Properties();
-        properties.setProperty("user", setting("PHARMACY_DB_USER", "root"));
-        properties.setProperty("password", setting("PHARMACY_DB_PASSWORD", ""));
+        properties.setProperty("user", settings.username());
+        properties.setProperty("password", settings.password());
+        properties.setProperty("characterEncoding", "UTF-8");
+        properties.setProperty("serverTimezone", "Asia/Ho_Chi_Minh");
+        properties.setProperty("connectTimeout", "5000");
+        properties.setProperty("socketTimeout", Integer.toString(socketTimeout));
         properties.setProperty("allowPublicKeyRetrieval", "true");
-        properties.setProperty("useSSL", "false");
-        return properties;
-    }
-
-    private static String setting(String name, String defaultValue) {
-        String value = System.getenv(name);
-        return value == null || value.isBlank() ? defaultValue : value.trim();
+        return DriverManager.getConnection(url, properties);
     }
 }

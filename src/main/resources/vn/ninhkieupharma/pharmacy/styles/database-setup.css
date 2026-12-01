@@ -1,0 +1,74 @@
+.setup-root, .setup-scroll, .setup-scroll > .viewport {
+    -fx-background-color: #F1F5F9;
+}
+
+.setup-header {
+    -fx-background-color: #1E40AF;
+    -fx-padding: 16px 24px;
+}
+
+.setup-title {
+    -fx-text-fill: white;
+    -fx-font-weight: bold;
+    -fx-font-size: 23px;
+}
+
+.setup-form {
+    -fx-padding: 16px 20px;
+}
+
+.setup-section {
+    -fx-background-color: white;
+    -fx-background-radius: 10px;
+    -fx-border-color: #DBE3EE;
+    -fx-border-radius: 10px;
+    -fx-padding: 14px 16px;
+}
+
+.setup-heading {
+    -fx-font-size: 16px;
+    -fx-font-weight: bold;
+    -fx-text-fill: #1E3A8A;
+}
+
+.setup-mode {
+    -fx-padding: 2px 0;
+}
+
+.setup-form .text-input {
+    -fx-padding: 8px 10px;
+}
+
+.setup-form .combo-box {
+    -fx-background-color: white;
+    -fx-background-radius: 7px;
+    -fx-border-color: #D1D5DB;
+    -fx-border-radius: 7px;
+}
+
+.setup-form .combo-box:focused, .setup-form .combo-box:focus-within {
+    -fx-border-color: #1E40AF;
+}
+
+.setup-form .combo-box .text-field {
+    -fx-padding: 8px 10px;
+}
+
+.setup-initialize {
+    -fx-padding: 12px 0 0 0;
+    -fx-border-color: #DBE3EE transparent transparent transparent;
+}
+
+.setup-footer {
+    -fx-background-color: white;
+    -fx-border-color: #DBE3EE transparent transparent transparent;
+    -fx-padding: 12px 20px;
+}
+
+.setup-status {
+    -fx-text-fill: #1E3A8A;
+}
+
+.setup-status.form-error {
+    -fx-text-fill: #B91C1C;
+}

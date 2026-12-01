@@ -4,9 +4,9 @@ import java.time.LocalTime;
 import java.util.List;
 
 public enum StoreShift {
-    MORNING("Ca sáng", LocalTime.of(7, 0), LocalTime.of(12, 0)),
-    AFTERNOON("Ca chiều", LocalTime.of(12, 0), LocalTime.of(17, 0)),
-    EVENING("Ca tối", LocalTime.of(17, 0), LocalTime.of(22, 0));
+    MORNING("Ca sáng", LocalTime.of(8, 0), LocalTime.of(12, 0)),
+    AFTERNOON("Ca chiều", LocalTime.of(13, 0), LocalTime.of(17, 0)),
+    EVENING("Ca tối", LocalTime.of(17, 0), LocalTime.of(21, 0));
 
     private static final List<StoreShift> STANDARD_SHIFTS =
             List.of(MORNING, AFTERNOON, EVENING);

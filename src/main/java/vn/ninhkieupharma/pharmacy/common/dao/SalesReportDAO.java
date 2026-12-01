@@ -24,6 +24,9 @@ final class SalesReportDAO {
             UNION ALL
             SELECT 'CATEGORY', category_id, '', category_name
             FROM product_categories
+            UNION ALL
+            SELECT 'CUSTOMER', customer_id, customer_code, full_name
+            FROM customers
             ORDER BY dimension, option_name, option_code, option_id
             """;
 
@@ -32,14 +35,19 @@ final class SalesReportDAO {
     private static final String REPORT_SQL = """
             WITH filter_values AS (
                 SELECT CAST(? AS SIGNED) AS employee_id, CAST(? AS SIGNED) AS product_id,
-                       CAST(? AS SIGNED) AS category_id
+                       CAST(? AS SIGNED) AS category_id, CAST(? AS SIGNED) AS customer_id,
+                       CAST(? AS DECIMAL(12, 2)) AS minimum_total,
+                       CAST(? AS DECIMAL(12, 2)) AS maximum_total
             ), report_sales AS (
-                SELECT s.sale_id, DATE(s.sold_at) AS sale_day, s.employee_id,
+                SELECT s.sale_id, DATE(s.sold_at) AS sale_day, s.employee_id, s.customer_id,
                        s.total_amount, s.discount_amount
                 FROM sales s
                 CROSS JOIN filter_values f
                 WHERE s.status = 'COMPLETED' AND s.sold_at >= ? AND s.sold_at < ?
                   AND (f.employee_id IS NULL OR s.employee_id = f.employee_id)
+                  AND (f.customer_id IS NULL OR s.customer_id = f.customer_id)
+                  AND (f.minimum_total IS NULL OR s.total_amount >= f.minimum_total)
+                  AND (f.maximum_total IS NULL OR s.total_amount <= f.maximum_total)
             ), invoice_items AS (
                 SELECT s.sale_id, s.total_amount, s.discount_amount, si.sale_item_id,
                        si.product_id, p.category_id, si.line_total, si.line_discount, si.quantity,
@@ -76,7 +84,7 @@ final class SalesReportDAO {
                 FROM matched_items
                 GROUP BY sale_id
             ), matched_sales AS (
-                SELECT s.sale_day, s.employee_id,
+                SELECT s.sale_day, s.employee_id, s.customer_id,
                        CASE WHEN f.product_id IS NULL AND f.category_id IS NULL THEN s.total_amount
                             ELSE i.revenue END AS revenue,
                        CASE WHEN f.product_id IS NULL AND f.category_id IS NULL THEN s.discount_amount
@@ -108,6 +116,12 @@ final class SalesReportDAO {
             FROM matched_items i
             JOIN product_categories c ON c.category_id = i.category_id
             GROUP BY c.category_id, c.category_name
+            UNION ALL
+            SELECT 'CUSTOMER', NULL, c.customer_id, c.customer_code, c.full_name,
+                   COUNT(*), SUM(s.revenue), SUM(s.discount)
+            FROM matched_sales s
+            JOIN customers c ON c.customer_id = s.customer_id
+            GROUP BY c.customer_id, c.customer_code, c.full_name
             ORDER BY dimension, sale_day, revenue DESC, option_name, option_id
             """;
 
@@ -124,7 +138,8 @@ final class SalesReportDAO {
             }
         }
         return new SalesReport.FilterOptions(options.getOrDefault("EMPLOYEE", List.of()),
-                options.getOrDefault("PRODUCT", List.of()), options.getOrDefault("CATEGORY", List.of()));
+                options.getOrDefault("PRODUCT", List.of()), options.getOrDefault("CATEGORY", List.of()),
+                options.getOrDefault("CUSTOMER", List.of()));
     }
 
     static SalesReport.Rows findRows(Connection connection, SalesReport.Filter filter) throws SQLException {
@@ -134,8 +149,11 @@ final class SalesReportDAO {
             statement.setObject(1, filter.employeeId(), Types.BIGINT);
             statement.setObject(2, filter.productId(), Types.BIGINT);
             statement.setObject(3, filter.categoryId(), Types.BIGINT);
-            statement.setObject(4, filter.fromInclusive().atStartOfDay());
-            statement.setObject(5, filter.endExclusive().atStartOfDay());
+            statement.setObject(4, filter.customerId(), Types.BIGINT);
+            statement.setObject(5, filter.minimumTotal(), Types.DECIMAL);
+            statement.setObject(6, filter.maximumTotal(), Types.DECIMAL);
+            statement.setObject(7, filter.fromInclusive().atStartOfDay());
+            statement.setObject(8, filter.endExclusive().atStartOfDay());
             try (var rows = statement.executeQuery()) {
                 while (rows.next()) {
                     SalesReport.Totals totals = new SalesReport.Totals(rows.getLong("order_count"),
@@ -151,7 +169,8 @@ final class SalesReportDAO {
             }
         }
         return new SalesReport.Rows(timeSeries, breakdowns.getOrDefault("EMPLOYEE", List.of()),
-                breakdowns.getOrDefault("PRODUCT", List.of()), breakdowns.getOrDefault("CATEGORY", List.of()));
+                breakdowns.getOrDefault("PRODUCT", List.of()), breakdowns.getOrDefault("CATEGORY", List.of()),
+                breakdowns.getOrDefault("CUSTOMER", List.of()));
     }
 
     private static SalesReport.Option option(ResultSet row) throws SQLException {

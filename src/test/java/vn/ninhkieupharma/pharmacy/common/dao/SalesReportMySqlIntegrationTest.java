@@ -28,6 +28,8 @@ class SalesReportMySqlIntegrationTest {
                            (9002, 'REPORT-B', 'Second seller', '2030-01-01');
                     INSERT INTO product_categories (category_id, category_name)
                     VALUES (9001, 'Report category A'), (9002, 'Report category B');
+                    INSERT INTO customers (customer_id, customer_code, full_name)
+                    VALUES (9001, 'REPORT-CUST', 'Report customer');
                     INSERT INTO products (product_id, category_id, product_code, product_name, unit_name, is_active)
                     VALUES (9001, 9001, 'REPORT-A', 'First medicine', 'box', 0),
                            (9002, 9002, 'REPORT-B', 'Second medicine', 'box', 1),
@@ -40,6 +42,7 @@ class SalesReportMySqlIntegrationTest {
                            (9004, 'REPORT-4', 9001, '2031-06-03 00:00:00', 10, 0, 10, 'VOIDED'),
                            (9005, 'REPORT-5', 9001, '2031-06-01 23:59:59', 10, 0, 10, 'COMPLETED'),
                            (9006, 'REPORT-6', 9001, '2031-06-05 00:00:00', 10, 0, 10, 'COMPLETED');
+                    UPDATE sales SET customer_id = 9001 WHERE sale_id = 9001;
                     INSERT INTO sale_items (sale_item_id, sale_id, product_id, quantity, unit_price,
                                             line_discount, line_total)
                     VALUES (10001, 9001, 9001, 1, 10, 0, 10), (10002, 9001, 9001, 1, 10, 0, 10),
@@ -61,6 +64,7 @@ class SalesReportMySqlIntegrationTest {
             assertTrue(options.employees().contains(new SalesReport.Option(9001, "First seller (REPORT-A)")));
             assertTrue(options.products().contains(new SalesReport.Option(9001, "First medicine (REPORT-A)")));
             assertTrue(options.categories().contains(new SalesReport.Option(9001, "Report category A")));
+            assertTrue(options.customers().contains(new SalesReport.Option(9001, "Report customer (REPORT-CUST)")));
 
             SalesReport all = service.salesReport(new SalesReport.Filter(FROM, TO, null, null, null));
             assertEquals(SalesReport.Grouping.DAILY, all.grouping());
@@ -80,6 +84,11 @@ class SalesReportMySqlIntegrationTest {
             assertEquals(List.of(FROM.withDayOfMonth(1)), filtered.rows().stream().map(SalesReport.Row::start).toList());
             assertTotals(1, "7.38", "2.62", filtered.totals());
             assertTotals(1, "7.38", "2.62", breakdown(filtered.employees(), 9002));
+
+            SalesReport customerAndAmount = service.salesReport(new SalesReport.Filter(
+                    FROM, TO, null, null, null, 9001L, new BigDecimal("20"), new BigDecimal("30")));
+            assertTotals(1, "29.99", "0.01", customerAndAmount.totals());
+            assertTotals(1, "29.99", "0.01", breakdown(customerAndAmount.customers(), 9001));
 
             SalesReport noMatch = service.salesReport(new SalesReport.Filter(FROM, TO, null, 9001L, 9002L));
             assertTrue(noMatch.rows().isEmpty());

@@ -7,6 +7,7 @@ import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.YearMonth;
 import java.time.temporal.ChronoUnit;
+import java.time.temporal.WeekFields;
 import java.util.List;
 
 public record SalesReport(Period period, Grouping grouping, LocalDate start, LocalDate endExclusive,
@@ -24,6 +25,10 @@ public record SalesReport(Period period, Grouping grouping, LocalDate start, Loc
         return data.employees();
     }
 
+    public List<Breakdown> customers() {
+        return data.customers();
+    }
+
     public List<Breakdown> products() {
         return data.products();
     }
@@ -37,7 +42,15 @@ public record SalesReport(Period period, Grouping grouping, LocalDate start, Loc
     }
 
     public record Filter(LocalDate fromInclusive, LocalDate toInclusive,
-                         Long employeeId, Long productId, Long categoryId) {
+                         Long employeeId, Long productId, Long categoryId, Long customerId,
+                         BigDecimal minimumTotal, BigDecimal maximumTotal) {
+        private static final BigDecimal MAX_INVOICE_TOTAL = new BigDecimal("9999999999.99");
+
+        public Filter(LocalDate fromInclusive, LocalDate toInclusive,
+                      Long employeeId, Long productId, Long categoryId) {
+            this(fromInclusive, toInclusive, employeeId, productId, categoryId, null, null, null);
+        }
+
         public Filter {
             if (fromInclusive == null || toInclusive == null) {
                 throw new IllegalArgumentException(Localization.text("Hãy chọn ngày bắt đầu và ngày kết thúc."));
@@ -48,8 +61,13 @@ public record SalesReport(Period period, Grouping grouping, LocalDate start, Loc
             if (fromInclusive.getYear() < 1000 || toInclusive.getYear() > 9998) {
                 throw new IllegalArgumentException(Localization.text("Hãy nhập năm từ 1000 đến 9998."));
             }
-            if (invalidId(employeeId) || invalidId(productId) || invalidId(categoryId)) {
+            if (invalidId(employeeId) || invalidId(productId) || invalidId(categoryId) || invalidId(customerId)) {
                 throw new IllegalArgumentException(Localization.text("Bộ lọc báo cáo không hợp lệ."));
+            }
+            if (invalidAmount(minimumTotal) || invalidAmount(maximumTotal)
+                    || minimumTotal != null && maximumTotal != null
+                    && minimumTotal.compareTo(maximumTotal) > 0) {
+                throw new IllegalArgumentException(Localization.text("Khoảng tổng tiền không hợp lệ."));
             }
         }
 
@@ -67,6 +85,10 @@ public record SalesReport(Period period, Grouping grouping, LocalDate start, Loc
 
         private static boolean invalidId(Long id) {
             return id != null && id < 1;
+        }
+
+        private static boolean invalidAmount(BigDecimal amount) {
+            return amount != null && (amount.signum() < 0 || amount.compareTo(MAX_INVOICE_TOTAL) > 0);
         }
     }
 
@@ -95,11 +117,17 @@ public record SalesReport(Period period, Grouping grouping, LocalDate start, Loc
     public record Option(long id, String label) {
     }
 
-    public record FilterOptions(List<Option> employees, List<Option> products, List<Option> categories) {
+    public record FilterOptions(
+            List<Option> employees, List<Option> products, List<Option> categories, List<Option> customers) {
+        public FilterOptions(List<Option> employees, List<Option> products, List<Option> categories) {
+            this(employees, products, categories, List.of());
+        }
+
         public FilterOptions {
             employees = List.copyOf(employees);
             products = List.copyOf(products);
             categories = List.copyOf(categories);
+            customers = List.copyOf(customers);
         }
     }
 
@@ -107,17 +135,24 @@ public record SalesReport(Period period, Grouping grouping, LocalDate start, Loc
     }
 
     public record Rows(List<Row> timeSeries, List<Breakdown> employees, List<Breakdown> products,
-                       List<Breakdown> categories) {
+                       List<Breakdown> categories, List<Breakdown> customers) {
+        public Rows(List<Row> timeSeries, List<Breakdown> employees, List<Breakdown> products,
+                    List<Breakdown> categories) {
+            this(timeSeries, employees, products, categories, List.of());
+        }
+
         public Rows {
             timeSeries = List.copyOf(timeSeries);
             employees = List.copyOf(employees);
             products = List.copyOf(products);
             categories = List.copyOf(categories);
+            customers = List.copyOf(customers);
         }
     }
 
     public enum Period {
         MONTH,
+        WEEK,
         QUARTER,
         YEAR;
 
@@ -127,6 +162,16 @@ public record SalesReport(Period period, Grouping grouping, LocalDate start, Loc
             }
             return switch (this) {
                 case MONTH -> LocalDate.of(year, selection, 1);
+                case WEEK -> {
+                    int weeksInYear = LocalDate.of(year, 12, 28)
+                            .get(WeekFields.ISO.weekOfWeekBasedYear());
+                    if (selection < 1 || selection > weeksInYear) {
+                        throw new IllegalArgumentException(Localization.text("Tuần không hợp lệ trong năm đã chọn."));
+                    }
+                    yield LocalDate.of(year, 1, 4)
+                            .with(WeekFields.ISO.weekOfWeekBasedYear(), selection)
+                            .with(WeekFields.ISO.dayOfWeek(), 1);
+                }
                 case QUARTER -> LocalDate.of(year, (selection - 1) * 3 + 1, 1);
                 case YEAR -> LocalDate.of(year, 1, 1);
             };
@@ -135,13 +180,14 @@ public record SalesReport(Period period, Grouping grouping, LocalDate start, Loc
         public LocalDate endExclusive(LocalDate start) {
             return switch (this) {
                 case MONTH -> start.plusMonths(1);
+                case WEEK -> start.plusWeeks(1);
                 case QUARTER -> start.plusMonths(3);
                 case YEAR -> start.plusYears(1);
             };
         }
 
         Grouping grouping() {
-            return this == MONTH ? Grouping.DAILY : Grouping.MONTHLY;
+            return this == MONTH || this == WEEK ? Grouping.DAILY : Grouping.MONTHLY;
         }
     }
 

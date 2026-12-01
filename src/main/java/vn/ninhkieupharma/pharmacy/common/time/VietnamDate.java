@@ -1,5 +1,7 @@
 package vn.ninhkieupharma.pharmacy.common.time;
 
+import vn.ninhkieupharma.pharmacy.common.service.Localization;
+
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -29,9 +31,8 @@ public final class VietnamDate {
         LocalDate today = today();
         LocalDate latestDate = today.plusYears(1);
         if (date == null || date.isBefore(today) || date.isAfter(latestDate)) {
-            throw new IllegalArgumentException(
-                    field + " phải từ " + today.format(DISPLAY_FORMAT)
-                            + " đến " + latestDate.format(DISPLAY_FORMAT) + ".");
+            throw new IllegalArgumentException(Localization.text("%s phải từ %s đến %s.")
+                    .formatted(Localization.text(field), today.format(DISPLAY_FORMAT), latestDate.format(DISPLAY_FORMAT)));
         }
     }
 }

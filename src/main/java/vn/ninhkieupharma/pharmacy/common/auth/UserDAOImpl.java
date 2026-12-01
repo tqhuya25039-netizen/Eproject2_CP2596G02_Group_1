@@ -16,12 +16,7 @@ public final class UserDAOImpl implements UserDAO {
     private static final String SAMPLE_USERNAME = "admin_demo";
     private static final String INITIAL_ADMIN_PASSWORD_ENV = "PHARMACY_SAMPLE_ADMIN_PASSWORD";
     private static final String SCRIPT_HASH_PLACEHOLDER = "REPLACE_WITH_REAL_PASSWORD_HASH";
-
-    public UserDAOImpl() {
-        prepareSampleAccount();
-    }
-
-    private void prepareSampleAccount() {
+    public void prepareDevelopmentSampleAccount() {
         String updateSql = "UPDATE employees SET password_hash = ? "
                 + "WHERE username = ? AND password_hash = ?";
         try (Connection connection = DatabaseConnection.getConnection()) {
@@ -31,8 +26,7 @@ public final class UserDAOImpl implements UserDAO {
                 statement.setString(1, SAMPLE_USERNAME);
                 try (ResultSet resultSet = statement.executeQuery()) {
                     if (!resultSet.next()) {
-                        throw new IllegalStateException("The `admin_demo` account is missing from `employees`. "
-                                + "Run environment/01_schema_nkp_db.sql before launching the application.");
+                        return;
                     }
                     currentHash = resultSet.getString("password_hash");
                 }
@@ -49,10 +43,6 @@ public final class UserDAOImpl implements UserDAO {
                     statement.setString(3, SCRIPT_HASH_PLACEHOLDER);
                     statement.executeUpdate();
                 }
-            }
-            if (findByUsername(SAMPLE_USERNAME).isEmpty()) {
-                throw new IllegalStateException("The `admin_demo` account is missing from `employees`. "
-                        + "Run environment/01_schema_nkp_db.sql before launching the application.");
             }
         } catch (SQLException exception) {
             throw new DataAccessException("Could not prepare the sample account in the `employees` table.",

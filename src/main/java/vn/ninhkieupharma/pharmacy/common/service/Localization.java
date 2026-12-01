@@ -24,6 +24,7 @@ public final class Localization {
             Map.entry("Thuốc kê đơn", "Prescription Medicine"));
     private static final Map<String, String> ENGLISH = new HashMap<>();
     private static boolean english;
+    private static boolean englishOnly;
 
     static {
         ENGLISH.putAll(ENGLISH_CATEGORY_NAMES);
@@ -84,8 +85,10 @@ public final class Localization {
                 "Trùng lịch: Nhân viên ", "Schedule conflict: Employee ",
                 " đã được xếp '", " is already assigned to '",
                 "' trùng giờ vào ngày ", "' at an overlapping time on ",
-                "Thiếu ca làm phù hợp trong bảng shifts. Cập nhật dữ liệu ca trong 01_schema_nkp_db.sql theo khung giờ 07:00–12:00, 12:00–17:00 và 17:00–22:00.",
-                "The shifts table does not contain the required 07:00–12:00, 12:00–17:00, and 17:00–22:00 shifts. Update the shift data in 01_schema_nkp_db.sql.",
+                "Không tìm thấy ca đang hoạt động khớp với khung giờ đã cấu hình.",
+                "No active shift matches the configured hours.",
+                "Hãy nhờ quản trị viên rút gọn ghi chú ca làm còn tối đa 254 ký tự rồi xác nhận lại.",
+                "Ask an administrator to shorten the shift note to 254 characters or fewer, then confirm again.",
                 "Bảng shifts có nhiều ca trùng khung giờ đã cấu hình.",
                 "The shifts table contains multiple shifts with a configured time range.",
                 "Chấm công", "Attendance",
@@ -206,6 +209,23 @@ public final class Localization {
                 "Khoảng ngày", "Date Range", "Tất cả", "All",
                 "Thuốc / Sản phẩm", "Medicines / Products", "Xem theo", "View by",
                 "Theo thời gian", "Time",
+                "Ngày trong tuần", "Date within the week",
+                "Ngày trong kỳ", "Date within the period",
+                "Lọc theo thời gian", "Filter by date",
+                "Hãy chọn một ngày trong kỳ.", "Choose a date within the period.",
+                "Kỳ lọc hóa đơn không hợp lệ.", "The invoice date period is invalid.",
+                "Xóa bộ lọc", "Clear Filters",
+                "Từ tổng tiền (VNĐ)", "Minimum total (VND)",
+                "Đến tổng tiền (VNĐ)", "Maximum total (VND)",
+                "Ví dụ: 100000", "e.g. 100000", "Ví dụ: 500000", "e.g. 500000",
+                "Từ tổng tiền", "Minimum total", "Đến tổng tiền", "Maximum total",
+                "Khoảng tổng tiền không hợp lệ.", "The invoice total range is invalid.",
+                "Tuần không hợp lệ trong năm đã chọn.", "The selected week is not valid for that year.",
+                "Số tiền phải là số nguyên không âm, có thể dùng dấu tách hàng nghìn.",
+                "Enter a non-negative whole-number amount; thousands separators are optional.",
+                "Số tiền vượt quá giới hạn của hóa đơn.", "The amount exceeds the invoice limit.",
+                "Hóa đơn không gắn hồ sơ khách hàng không xuất hiện trong phân tích khách hàng.",
+                "Invoices without a linked customer profile are excluded from customer analysis.",
                 "Hãy chọn ngày bắt đầu và ngày kết thúc.", "Choose a start date and an end date.",
                 "Ngày kết thúc phải từ ngày bắt đầu trở đi.", "The end date must be on or after the start date.",
                 "Hãy nhập ngày theo định dạng YYYY-MM-DD.", "Enter a date in YYYY-MM-DD format.",
@@ -222,7 +242,7 @@ public final class Localization {
                 "Một đơn có thể được tính vào nhiều thuốc hoặc danh mục.",
                 "An order may count toward multiple products or categories.",
                 "Ngày / Tháng", "Date / Month",
-                "Tháng", "Month", "Quý", "Quarter", "Năm", "Year",
+                "Tuần", "Week", "Tháng", "Month", "Quý", "Quarter", "Năm", "Year",
                 "Hãy nhập năm từ 1000 đến 9998.", "Enter a year between 1000 and 9998.",
                 "In báo cáo", "Print Report",
                 "Không tìm thấy máy in.", "No printers found.",
@@ -660,8 +680,10 @@ public final class Localization {
                 "Initial administrator setup has already been completed.",
                 "Đã tạo quản trị viên. Hãy đăng nhập bằng tài khoản vừa tạo.",
                 "Administrator created. Sign in with the account you just created.",
-                "Dữ liệu nghiệp vụ được lưu trong MySQL trên máy chủ cục bộ.",
-                "Business data is stored in the local MySQL database.",
+                "Dữ liệu nghiệp vụ được lưu trong cơ sở dữ liệu MySQL đã cấu hình.",
+                "Business data is stored in the configured MySQL database.",
+                "Dùng tài khoản được cấp trong cơ sở dữ liệu đã chọn.",
+                "Use an account from the selected database.",
                 "Mật khẩu cần có từ 10 đến 72 ký tự (tối đa 72 byte UTF-8). Không có tài khoản mẫu.",
                 "Use 10–72 characters (up to 72 UTF-8 bytes). No demo account is provided.",
                 "Thông tin đăng nhập được xác thực với tài khoản đã lưu trong MySQL.",
@@ -1155,6 +1177,120 @@ public final class Localization {
                 "Xác nhận", "Confirm",
                 "Hủy", "Cancel",
                 "Đóng", "Close");
+        add(
+                "Đăng ký lịch tuần", "Register Weekly Availability",
+                "Chỉnh sửa tuần", "Edit Week",
+                "Xóa tuần", "Delete Week",
+                "Xác nhận lịch", "Confirm Schedule",
+                "Không thể kiểm tra lịch", "Could Not Check the Schedule",
+                "Chấm công vào", "Clock In",
+                "Chấm công ra", "Clock Out",
+                "Nhân viên chỉ đăng ký và quản lý lịch khả dụng của chính mình theo từng tuần.", "Staff can manage their own availability one week at a time.",
+                "Không thể chỉnh sửa lịch", "Could Not Edit the Schedule",
+                "Chỉ có thể chỉnh sửa tuần hiện tại hoặc tuần sắp tới.", "You can edit this week or a future week.",
+                "Chỉnh sửa lịch tuần", "Edit Weekly Availability",
+                "Không thể xác định nhân viên", "Could Not Identify the Employee",
+                "Thứ Hai", "Monday",
+                "Thứ Ba", "Tuesday",
+                "Thứ Tư", "Wednesday",
+                "Thứ Năm", "Thursday",
+                "Thứ Sáu", "Friday",
+                "Thứ Bảy", "Saturday",
+                "Chủ Nhật", "Sunday",
+                "Ghi chú chung cho các ca", "Notes for all shifts",
+                "Chọn bất kỳ ngày nào trong tuần làm ngày đại diện, sau đó đánh dấu các ca khả dụng của từng ngày.", "Choose any date in the week, then select the shifts you are available to work each day.",
+                "Không thể đăng ký khả dụng", "Could Not Register Availability",
+                "Chọn ngày từ hôm nay đến hết một năm tới.", "Choose a date from today through one year from today.",
+                "Cập nhật lịch thành công", "Availability Updated",
+                "Đăng ký lịch thành công", "Availability Registered",
+                "Đã lưu ", "Saved ",
+                "Đã đăng ký ", "Registered ",
+                " ca khả dụng.", " available shifts.",
+                "Xóa lịch khả dụng", "Delete Availability",
+                "Xóa toàn bộ lịch khả dụng của tuần này?", "Delete all availability for this week?",
+                "Xóa lịch tuần", "Delete Weekly Availability",
+                "Chưa cấu hình biểu đồ cho báo cáo ", "No charts are configured for report ",
+                "Xác nhận sẽ điều chỉnh tồn kho theo số đếm. Sau đó không thể sửa hoặc xóa phiên.", "Confirming updates inventory to match the counts and locks this stocktake.",
+                "Không có hạn sử dụng", "No expiry date",
+                "Để trống nếu không đổi mật khẩu", "Leave blank to keep the current password",
+                "Dữ liệu không hợp lệ", "Invalid Input",
+                "BIẾN ĐỘNG KHO", "INVENTORY MOVEMENTS",
+                "Tổng biến động đọc từ MySQL", "Total recorded inventory movement",
+                "Ứng dụng chỉ kết nối tới schema đã cài đặt; không tạo bảng hoặc thêm dữ liệu nghiệp vụ mẫu.", "Business data is read from the connected MySQL database.",
+                "Không thể mở trang", "Could Not Open the Page",
+                "Không thể tải dữ liệu của trang này.", "Could not load the data for this page.",
+                "Chỉ nhân viên mới được đăng ký lịch khả dụng của chính mình.", "Only staff members can register their own availability.",
+                "Không tìm thấy ca làm của bạn trong thời gian hiện tại.", "No scheduled shift was found for you at this time.",
+                "Đã chấm công", "Clocked In",
+                "Không thể xác định nhân viên hiện tại.", "Could not identify the current employee.",
+                "Không tìm thấy ca đã chấm công vào để chấm công ra.", "No clocked-in shift was found.",
+                "Đã hoàn thành", "Completed",
+                "Mã nhân viên không được chứa khoảng trắng.", "Employee codes cannot contain spaces.",
+                "Họ và tên không được chứa chữ số.", "Full names cannot contain digits.",
+                "Họ và tên chỉ được chứa chữ cái và khoảng trắng.", "Full names can contain only letters and spaces.",
+                "Số điện thoại phải gồm đúng 10 chữ số.", "The phone number must be exactly 10 digits.",
+                "Email không được để trống.", "Enter an email address.",
+                "Tên đăng nhập không được chứa khoảng trắng.", "Usernames cannot contain spaces.",
+                "Tên đăng nhập không được chứa chữ số.", "Usernames cannot contain digits.",
+                "Vai trò chỉ được chọn Quản trị viên (ADMIN) hoặc Nhân viên (STAFF).", "Select Administrator (ADMIN) or Staff (STAFF) as the role.",
+                "Tuần này đã có lịch khả dụng. Hãy chọn Chỉnh sửa tuần.", "Availability already exists for this week. Select Edit Week.",
+                "Tuần khả dụng phải bắt đầu từ Thứ Hai.", "The availability week must start on a Monday.",
+                "Vui lòng chọn ít nhất một ca khả dụng.", "Select at least one available shift.",
+                "Ca khả dụng không hợp lệ.", "Invalid availability slot.",
+                "Các ca phải nằm trong tuần đã chọn.", "The shifts must fall within the selected week.",
+                "Không tìm thấy lịch khả dụng trong tuần đã chọn.", "No availability was found for the selected week.",
+                "Không thể kiểm tra trùng lịch khả dụng.", "Could not check for overlapping availability.",
+                "Không tìm thấy ca làm cần chỉnh sửa.", "Could not find the shift to edit.",
+                "Chỉ được chỉnh sửa ca ở trạng thái chờ.", "Only pending shifts can be edited.",
+                "Không thể kiểm tra ràng buộc lịch làm.", "Could not check the scheduling rules.",
+                "[Ngoài giờ đăng ký rảnh]", "[Outside registered availability]",
+                "Lịch này đã được admin xác nhận.", "An administrator has already confirmed this schedule.",
+                "Không tìm thấy lịch làm đã chọn.", "The selected schedule could not be found.",
+                "Chỉ lịch ở trạng thái chờ mới được admin xác nhận.", "Administrators can confirm only pending schedules.",
+                "Lịch làm đã thay đổi. Hãy tải lại trang.", "The schedule has changed. Refresh the page.",
+                "Tuần này không còn ca chờ để xác nhận.", "There are no pending shifts to confirm this week.",
+                "Không thể kiểm tra quyền xác nhận lịch cửa hàng.", "Could not verify permission to confirm the store schedule.",
+                "Không thể kiểm tra trạng thái xác nhận lịch.", "Could not check the schedule confirmation status.",
+                "Chỉ xác nhận được sau khi admin xác nhận lịch cửa hàng.", "Wait for an administrator to confirm the store schedule first.",
+                "Không tìm thấy ca làm của nhân viên hiện tại.", "No shift was found for the current employee.",
+                "Ca làm này không còn ở trạng thái chờ xác nhận.", "This shift is no longer pending confirmation.",
+                "Chưa có tài khoản quản trị đang hoạt động.", "There is no active administrator account.",
+                "Chỉ nhân viên được xác nhận lịch làm của chính mình.", "Only staff members can confirm their own schedule.",
+                "Không tìm thấy ca làm đã chọn.", "The selected shift could not be found.",
+                "Không tìm thấy lịch cửa hàng.", "The store schedule could not be found.",
+                "Lịch tuần đã bị hủy.", "The weekly schedule was canceled.",
+                "Lịch tuần đã được admin và toàn bộ nhân viên xác nhận nên không thể sửa.", "The weekly schedule is locked because the administrator and all staff have confirmed it.",
+                "Không tìm thấy ca làm cần xóa.", "Could not find the shift to delete.",
+                "Chỉ được xóa ca ở trạng thái chờ.", "Only pending shifts can be deleted.",
+                "Giờ vào (YYYY-MM-DD HH:mm) là bắt buộc.", "Enter the clock-in time (YYYY-MM-DD HH:mm).",
+                "Giờ vào phải đúng định dạng YYYY-MM-DD HH:mm.", "Use YYYY-MM-DD HH:mm for the clock-in time.",
+                "Bản chấm công không tồn tại.", "The attendance record does not exist.",
+                "Ca làm đã có dữ liệu chấm công.", "This shift already has attendance data.",
+                "Có nhiều ca được phân trùng nhân viên, tên ca và ngày làm.", "Multiple shifts match this employee, shift name, and date.",
+                "Đơn vị tính", "Unit",
+                "Tên nhà cung cấp không được để trống giữa các dấu phẩy.", "Enter a supplier name between each pair of commas.",
+                "Tên nhà cung cấp bị trùng.", "A supplier name was entered more than once.",
+                "Ngày đại diện", "Date in Week",
+                "Vui lòng chọn một ngày bất kỳ trong tuần.", "Choose a date in the week.",
+                "Giờ bắt đầu phải sớm hơn giờ kết thúc.", "The start time must be before the end time.",
+                "Ca sang", "Morning shift",
+                "Ca chieu", "Afternoon shift",
+                "Ca toi", "Evening shift",
+                "Ca sáng trước điều chỉnh", "Previous morning shift",
+                "Ca phụ buổi chiều cũ", "Previous additional afternoon shift",
+                "Chưa phân ca", "No shifts assigned",
+                "Đã tổng hợp từ chấm công", "Summarized from attendance",
+                "Vắng mặt / Chưa chấm công", "Absent / Not clocked in",
+                "Nhân viên đã đăng ký khung giờ rảnh bị trùng vào ngày ", "The employee already has overlapping availability on ",
+                "Không tìm thấy ca được phân phù hợp cho nhân viên %s vào ngày %s.",
+                "No matching shift assignment was found for %s on %s.",
+                "%s phải đúng định dạng YYYY-MM-DD (ví dụ: 2026-11-20).", "%s must use YYYY-MM-DD (for example, 2026-11-20).",
+                "%s phải đúng định dạng HH:mm (ví dụ: 08:00).", "%s must use HH:mm (for example, 08:00).",
+                "Trạng thái không hợp lệ: \"%s\". Nhập ACTIVE hoặc INACTIVE.",
+                "Invalid status \"%s\". Enter ACTIVE or INACTIVE.",
+                "Giá trị \"Kê đơn\" không hợp lệ: \"%s\". Nhập Có hoặc Không.",
+                "Invalid prescription requirement \"%s\". Enter Yes or No.",
+                "%s phải từ %s đến %s.", "%s must be between %s and %s.");
     }
 
     private Localization() {
@@ -1165,7 +1301,18 @@ public final class Localization {
     }
 
     public static void toggleLanguage() {
-        english = !english;
+        if (!englishOnly) {
+            english = !english;
+        }
+    }
+
+    public static void useEnglishOnly() {
+        english = true;
+        englishOnly = true;
+    }
+
+    public static boolean canSwitchLanguage() {
+        return !englishOnly;
     }
 
     public static String languageButtonText() {
@@ -1213,6 +1360,33 @@ public final class Localization {
             return "Stocktake adjustment " + note.substring(stocktakePrefix.length());
         }
         return text(note);
+    }
+
+    public static String scheduleNoteText(String note) {
+        return english ? note.replace("[Ngoài giờ đăng ký rảnh]", "[Outside registered availability]") : note;
+    }
+
+    public static String attendanceReportText(String moduleId, int column, String value) {
+        if (!english) {
+            return value;
+        }
+        if ("UC-05".equals(moduleId) && column == 2) {
+            return value.replace(" ca (Phủ ", " shifts (Coverage ");
+        }
+        if ("UC-06".equals(moduleId)) {
+            return switch (column) {
+                case 1 -> {
+                    int dateStart = value.lastIndexOf(" (");
+                    yield dateStart < 0 ? text(value)
+                            : text(value.substring(0, dateStart)) + value.substring(dateStart);
+                }
+                case 3 -> value.replace("Chưa vào", "Not clocked in").replace("Chưa ra", "Not clocked out");
+                case 4 -> text(value.replaceFirst("^Đi muộn (\\d+) phút$", "$1 min late")
+                        .replaceFirst("^Về sớm (\\d+) phút$", "$1 min early"));
+                default -> value;
+            };
+        }
+        return "UC-05".equals(moduleId) && column == 4 ? text(value) : value;
     }
 
     public static String saleStatusText(String status) {

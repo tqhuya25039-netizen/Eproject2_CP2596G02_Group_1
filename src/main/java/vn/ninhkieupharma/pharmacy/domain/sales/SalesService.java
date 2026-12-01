@@ -109,16 +109,16 @@ public final class SalesService extends AbstractFeatureModuleService {
         if (repository.supportsNativeReports()) {
             data = repository.findSalesReportRows(filter);
         } else {
-            // The in-memory invoices have no linked employee, product or category identifiers.
+            // The in-memory invoices have no linked customer, employee, product, or category identifiers.
             List<SalesReport.Row> days = filter.employeeId() == null && filter.productId() == null
-                    && filter.categoryId() == null
-                    ? completedSalesByDay(filter.fromInclusive(), filter.endExclusive())
+                    && filter.categoryId() == null && filter.customerId() == null
+                    ? completedSalesByDay(filter)
                     : List.of();
             data = new SalesReport.Rows(days, List.of(), List.of(), List.of());
         }
         return new SalesReport(period, grouping, filter.fromInclusive(), filter.endExclusive(),
                 new SalesReport.Rows(groupReportRows(data.timeSeries(), grouping),
-                        data.employees(), data.products(), data.categories()));
+                        data.employees(), data.products(), data.categories(), data.customers()));
     }
 
     private static List<SalesReport.Row> groupReportRows(List<SalesReport.Row> days, SalesReport.Grouping grouping) {
@@ -222,6 +222,32 @@ public final class SalesService extends AbstractFeatureModuleService {
                 continue;
             }
             BigDecimal amount = BigDecimal.valueOf(parseAmount(invoice.values().get(4)));
+            totals.merge(date, new SalesReport.Totals(1, amount, BigDecimal.ZERO), SalesReport.Totals::plus);
+        }
+        return totals.entrySet().stream()
+                .map(entry -> new SalesReport.Row(entry.getKey(), entry.getValue()))
+                .toList();
+    }
+
+    private List<SalesReport.Row> completedSalesByDay(SalesReport.Filter filter) {
+        Map<LocalDate, SalesReport.Totals> totals = new TreeMap<>();
+        for (ModuleRow invoice : repository.findAll("UC-17")) {
+            if (invoice.values().size() < 6) {
+                throw new IllegalStateException("Invoice record is missing date, total or status.");
+            }
+            String status = invoice.values().get(5);
+            if (!"COMPLETED".equalsIgnoreCase(status) && !"Hoàn tất".equalsIgnoreCase(status)) {
+                continue;
+            }
+            LocalDate date = parseDate(invoice.values().get(1));
+            if (date.isBefore(filter.fromInclusive()) || !date.isBefore(filter.endExclusive())) {
+                continue;
+            }
+            BigDecimal amount = BigDecimal.valueOf(parseAmount(invoice.values().get(4)));
+            if (filter.minimumTotal() != null && amount.compareTo(filter.minimumTotal()) < 0
+                    || filter.maximumTotal() != null && amount.compareTo(filter.maximumTotal()) > 0) {
+                continue;
+            }
             totals.merge(date, new SalesReport.Totals(1, amount, BigDecimal.ZERO), SalesReport.Totals::plus);
         }
         return totals.entrySet().stream()

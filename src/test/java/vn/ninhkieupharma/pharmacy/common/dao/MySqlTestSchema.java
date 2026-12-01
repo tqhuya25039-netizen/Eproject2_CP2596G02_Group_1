@@ -16,7 +16,8 @@ import java.util.stream.Collectors;
 
 final class MySqlTestSchema implements AutoCloseable {
     static final String ENABLED_ENV = "PHARMACY_DB_WRITE_INTEGRATION_TEST";
-    static final Path CURRENT_SQL = Path.of("environment", "01_schema_nkp_db.sql");
+    private static final Path SCHEMA_SQL = Path.of("environment", "01_schema_nkp_db.sql");
+    private static final Path SEED_SQL = Path.of("environment", "02_seed_nkp_db.sql");
     private static final String JDBC_OPTIONS =
             "?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Ho_Chi_Minh";
 
@@ -51,7 +52,8 @@ final class MySqlTestSchema implements AutoCloseable {
     static MySqlTestSchema withCurrentSchema() throws IOException, SQLException {
         MySqlTestSchema schema = open();
         try {
-            schema.executeScript(CURRENT_SQL);
+            schema.executeScript(SCHEMA_SQL);
+            schema.executeScript(SEED_SQL);
             return schema;
         } catch (IOException | SQLException | RuntimeException exception) {
             try {

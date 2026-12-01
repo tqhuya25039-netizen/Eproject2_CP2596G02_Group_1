@@ -114,6 +114,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.text.Normalizer;
 import java.text.NumberFormat;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
@@ -162,9 +163,25 @@ public class PageRenderer {
                     .toFormatter();
     private static final Pattern CATEGORY_TREND_COUNTS =
             Pattern.compile("(\\d+) SP \\((\\d+) dạng / (\\d+) NCC\\)");
+    private static final Pattern INVOICE_ACCENTS = Pattern.compile("\\p{M}+");
+
+    private enum InvoicePeriod {
+        ALL("Tất cả", null), CUSTOM("Khoảng ngày", null),
+        WEEK("Tuần", SalesReport.Period.WEEK), MONTH("Tháng", SalesReport.Period.MONTH),
+        QUARTER("Quý", SalesReport.Period.QUARTER);
+
+        private final String label;
+        private final SalesReport.Period period;
+
+        InvoicePeriod(String label, SalesReport.Period period) {
+            this.label = label;
+            this.period = period;
+        }
+    }
 
     private enum ReportRange {
         CUSTOM("Khoảng ngày", null),
+        WEEK("Tuần", SalesReport.Period.WEEK),
         MONTH("Tháng", SalesReport.Period.MONTH),
         QUARTER("Quý", SalesReport.Period.QUARTER),
         YEAR("Năm", SalesReport.Period.YEAR);
@@ -180,7 +197,7 @@ public class PageRenderer {
 
     private enum ReportView {
         TIMELINE("Theo thời gian"), EMPLOYEES("Nhân viên"),
-        PRODUCTS("Thuốc / Sản phẩm"), CATEGORIES("Danh mục");
+        CUSTOMERS("Khách hàng"), PRODUCTS("Thuốc / Sản phẩm"), CATEGORIES("Danh mục");
 
         private final String label;
 
@@ -191,6 +208,7 @@ public class PageRenderer {
         List<SalesReport.Breakdown> breakdown(SalesReport report) {
             return switch (this) {
                 case EMPLOYEES -> report.employees();
+                case CUSTOMERS -> report.customers();
                 case PRODUCTS -> report.products();
                 case CATEGORIES -> report.categories();
                 case TIMELINE -> List.of();
@@ -199,6 +217,46 @@ public class PageRenderer {
     }
 
     private record ReportDates(LocalDate from, LocalDate to) {
+    }
+
+    private record InvoiceFilter(ReportDates dates, String employee, String customer,
+            BigDecimal minimum, BigDecimal maximum) {
+        private InvoiceFilter {
+            if (dates.from() != null && dates.to() != null && dates.from().isAfter(dates.to())) {
+                throw new IllegalArgumentException("Ngày kết thúc phải từ ngày bắt đầu trở đi.");
+            }
+            if (minimum != null && maximum != null && minimum.compareTo(maximum) > 0) {
+                throw new IllegalArgumentException("Khoảng tổng tiền không hợp lệ.");
+            }
+        }
+
+        private boolean matches(ModuleRow row, String query) {
+            List<String> values = row.values();
+            String customerName = values.get(2);
+            String customerSearch = invoiceSearchText("Walk-in".equalsIgnoreCase(customerName)
+                    ? customerName + " Khách lẻ" : customerName);
+            String employeeSearch = invoiceSearchText(values.get(3));
+            if (!employeeSearch.contains(employee) || !customerSearch.contains(customer)) {
+                return false;
+            }
+            if (!query.isEmpty() && !invoiceSearchText(String.join(" ", values) + " "
+                    + customerSearch + " " + Localization.saleStatusText(values.get(5))).contains(query)) {
+                return false;
+            }
+            if (dates.from() != null || dates.to() != null) {
+                LocalDate soldOn = parseDatePrefix(values.get(1));
+                if (soldOn == null || (dates.from() != null && soldOn.isBefore(dates.from()))
+                        || (dates.to() != null && soldOn.isAfter(dates.to()))) {
+                    return false;
+                }
+            }
+            if (minimum != null || maximum != null) {
+                BigDecimal total = new BigDecimal(values.get(4));
+                return (minimum == null || total.compareTo(minimum) >= 0)
+                        && (maximum == null || total.compareTo(maximum) <= 0);
+            }
+            return true;
+        }
     }
 
     private record RenderedTable(
@@ -375,6 +433,7 @@ public class PageRenderer {
         if (supplierCoverageCharts != null) {
             supplierCoverageCharts.getStyleClass().add("report-chart-row");
         }
+        boolean adminInvoiceView = "UC-17".equals(module.id()) && userRole == UserRole.ADMIN;
         SalesCustomerEntry salesCustomerEntry = "UC-17".equals(module.id())
                 && userRole == UserRole.STAFF
                 ? createSalesCustomerEntry(module, featureService, renderedTable)
@@ -402,7 +461,9 @@ public class PageRenderer {
             workflowStatusFilter.getSelectionModel().selectFirst();
         }
         Node filters = null;
-        if (module.report()) {
+        if (adminInvoiceView) {
+            filters = createInvoiceFilters(renderedTable.filteredRows(), search);
+        } else if (module.report()) {
             if ("UC-15".equals(module.id())) {
                 inventoryFilters = createInventoryFilters();
                 filters = inventoryFilters.container();
@@ -457,7 +518,7 @@ public class PageRenderer {
             renderedTable.source().addListener((ListChangeListener<ModuleRow>) change ->
                     refreshProductFilterOptions(capturedFilters, renderedTable.source()));
         }
-        if (renderedTable != null) {
+        if (renderedTable != null && !adminInvoiceView) {
             PromotionFilters capturedFilters = promotionFilters;
             CustomerFilters capturedCustomerFilters = customerFilters;
             InventoryFilters capturedInventoryFilters = inventoryFilters;
@@ -1056,7 +1117,7 @@ public class PageRenderer {
                 page.getChildren().addAll(
                         title, description, supportNote, salesCustomerEntry.node(), ordersHeading,
                         actions, renderedTable.table());
-            } else if (productFilters != null) {
+            } else if (productFilters != null || adminInvoiceView) {
                 page.getChildren().addAll(title, description, supportNote,
                         actions, filters, renderedTable.table());
             } else {
@@ -1621,6 +1682,125 @@ public class PageRenderer {
         return alert.showAndWait().filter(delete::equals).isPresent();
     }
 
+    private Node createInvoiceFilters(FilteredList<ModuleRow> rows, TextField search) {
+        search.setId("invoice-search");
+        search.setPromptText(Localization.text("Tìm theo mã, tên hoặc trạng thái"));
+        LocalDate today = VietnamDate.today();
+        ComboBox<InvoicePeriod> period = reportCombo(List.of(InvoicePeriod.values()),
+                option -> Localization.text(option.label));
+        period.setId("invoice-filter-period");
+        DatePicker from = reportDatePicker(null);
+        from.setId("invoice-filter-from");
+        DatePicker to = reportDatePicker(null);
+        to.setId("invoice-filter-to");
+        DatePicker date = reportDatePicker(today);
+        date.setId("invoice-filter-date");
+
+        FlowPane dates = new FlowPane(10, 8, reportField("Từ ngày", from), reportField("Đến ngày", to));
+        dates.visibleProperty().bind(period.valueProperty().isEqualTo(InvoicePeriod.CUSTOM));
+        dates.managedProperty().bind(dates.visibleProperty());
+        VBox presetDate = reportField("Ngày trong kỳ", date);
+        presetDate.visibleProperty().bind(period.valueProperty().isNotEqualTo(InvoicePeriod.ALL)
+                .and(period.valueProperty().isNotEqualTo(InvoicePeriod.CUSTOM)));
+        presetDate.managedProperty().bind(presetDate.visibleProperty());
+        FlowPane periods = new FlowPane(10, 8, reportField("Lọc theo thời gian", period), dates, presetDate);
+        periods.setAlignment(Pos.BOTTOM_LEFT);
+
+        TextField employee = invoiceFilterInput("invoice-filter-employee", 170);
+        TextField customer = invoiceFilterInput("invoice-filter-customer", 170);
+        TextField minimum = invoiceFilterInput("invoice-filter-minimum-total", 145);
+        TextField maximum = invoiceFilterInput("invoice-filter-maximum-total", 145);
+        minimum.setPromptText(Localization.text("Ví dụ: 100000"));
+        maximum.setPromptText(Localization.text("Ví dụ: 500000"));
+        FlowPane criteria = new FlowPane(10, 8, reportField("Nhân viên", employee),
+                reportField("Khách hàng", customer), reportField("Từ tổng tiền (VNĐ)", minimum),
+                reportField("Đến tổng tiền (VNĐ)", maximum));
+
+        Button apply = new Button(Localization.text("Áp dụng bộ lọc"));
+        apply.setId("invoice-filter-apply");
+        apply.getStyleClass().add("button-primary");
+        Button reset = new Button(Localization.text("Xóa bộ lọc"));
+        reset.setId("invoice-filter-reset");
+        reset.getStyleClass().add("button-secondary");
+        Label error = formErrorLabel();
+        InvoiceFilter empty = new InvoiceFilter(new ReportDates(null, null), "", "", null, null);
+        ObjectProperty<InvoiceFilter> applied = new SimpleObjectProperty<>(empty);
+        Runnable update = () -> {
+            InvoiceFilter filter = applied.get();
+            String query = invoiceSearchText(search.getText());
+            rows.setPredicate(row -> filter.matches(row, query));
+        };
+        search.textProperty().addListener((observable, previous, current) -> update.run());
+        apply.setOnAction(event -> {
+            try {
+                ReportDates bounds = invoiceDateBounds(period.getValue(), from, to, date);
+                applied.set(new InvoiceFilter(bounds, invoiceSearchText(employee.getText()),
+                        invoiceSearchText(customer.getText()), parseReportAmount(minimum.getText()),
+                        parseReportAmount(maximum.getText())));
+                update.run();
+                error.setText("");
+            } catch (IllegalArgumentException exception) {
+                error.setText(Localization.text(exception.getMessage()));
+            }
+        });
+        reset.setOnAction(event -> {
+            period.getSelectionModel().select(InvoicePeriod.ALL);
+            from.setValue(null);
+            from.getEditor().clear();
+            to.setValue(null);
+            to.getEditor().clear();
+            date.setValue(today);
+            date.getEditor().setText(today.toString());
+            employee.clear();
+            customer.clear();
+            minimum.clear();
+            maximum.clear();
+            applied.set(empty);
+            search.clear();
+            update.run();
+            error.setText("");
+        });
+        VBox filters = new VBox(10, periods, criteria, new FlowPane(10, 8, apply, reset), error);
+        filters.getStyleClass().add("filter-bar");
+        return filters;
+    }
+
+    private static TextField invoiceFilterInput(String id, double width) {
+        TextField field = new TextField();
+        field.setId(id);
+        field.setPrefWidth(width);
+        return field;
+    }
+
+    private static ReportDates invoiceDateBounds(
+            InvoicePeriod period, DatePicker from, DatePicker to, DatePicker date) {
+        if (period == InvoicePeriod.ALL) {
+            return new ReportDates(null, null);
+        }
+        if (period == InvoicePeriod.CUSTOM) {
+            return new ReportDates(readReportDate(from), readReportDate(to));
+        }
+        LocalDate selected = readReportDate(date);
+        if (selected == null) {
+            throw new IllegalArgumentException("Hãy chọn một ngày trong kỳ.");
+        }
+        if (selected.getYear() < 1000 || selected.getYear() > 9998) {
+            throw new IllegalArgumentException("Hãy nhập năm từ 1000 đến 9998.");
+        }
+        LocalDate first = switch (period) {
+            case WEEK -> selected.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+            case MONTH -> selected.withDayOfMonth(1);
+            case QUARTER -> period.period.start(selected.getYear(), (selected.getMonthValue() - 1) / 3 + 1);
+            default -> throw new IllegalArgumentException("Kỳ lọc hóa đơn không hợp lệ.");
+        };
+        return new ReportDates(first, period.period.endExclusive(first).minusDays(1));
+    }
+
+    private static String invoiceSearchText(String value) {
+        String decomposed = Normalizer.normalize(normalize(value), Normalizer.Form.NFD);
+        return INVOICE_ACCENTS.matcher(decomposed).replaceAll("").replace('đ', 'd');
+    }
+
     private void configureSalesReport(VBox page, ModuleDefinition module) {
         LocalDate today = LocalDate.now(ZoneId.of("Asia/Ho_Chi_Minh"));
         SalesService sales = featureServices.salesService();
@@ -1629,6 +1809,8 @@ public class PageRenderer {
         DatePicker from = reportDatePicker(today.withDayOfMonth(1));
         DatePicker to = reportDatePicker(today);
         FlowPane dates = new FlowPane(10, 8, requiredReportField("Từ ngày", from), requiredReportField("Đến ngày", to));
+        DatePicker weekDate = reportDatePicker(today);
+        FlowPane week = new FlowPane(10, 8, requiredReportField("Ngày trong tuần", weekDate));
         TextField year = new TextField(Integer.toString(today.getYear()));
         year.setPrefWidth(88);
         ComboBox<Integer> selection = new ComboBox<>();
@@ -1639,7 +1821,10 @@ public class PageRenderer {
         FlowPane preset = new FlowPane(10, 8, requiredReportField("Năm", year), selectionField);
         dates.visibleProperty().bind(range.valueProperty().isEqualTo(ReportRange.CUSTOM));
         dates.managedProperty().bind(dates.visibleProperty());
-        preset.visibleProperty().bind(dates.visibleProperty().not());
+        week.visibleProperty().bind(range.valueProperty().isEqualTo(ReportRange.WEEK));
+        week.managedProperty().bind(week.visibleProperty());
+        preset.visibleProperty().bind(range.valueProperty().isNotEqualTo(ReportRange.CUSTOM)
+                .and(range.valueProperty().isNotEqualTo(ReportRange.WEEK)));
         preset.managedProperty().bind(preset.visibleProperty());
         selectionField.visibleProperty().bind(range.valueProperty().isEqualTo(ReportRange.MONTH)
                 .or(range.valueProperty().isEqualTo(ReportRange.QUARTER)));
@@ -1655,11 +1840,19 @@ public class PageRenderer {
 
         SalesReport.Option all = new SalesReport.Option(0, Localization.text("Tất cả"));
         ComboBox<SalesReport.Option> employee = reportCombo(List.of(all), SalesReport.Option::label);
+        ComboBox<SalesReport.Option> customer = reportCombo(List.of(all), SalesReport.Option::label);
         ComboBox<SalesReport.Option> product = reportCombo(List.of(all), SalesReport.Option::label);
         ComboBox<SalesReport.Option> category = reportCombo(List.of(all), SalesReport.Option::label);
         employee.setPrefWidth(200);
+        customer.setPrefWidth(220);
         product.setPrefWidth(230);
         category.setPrefWidth(200);
+        TextField minimumTotal = new TextField();
+        minimumTotal.setPromptText(Localization.text("Ví dụ: 100000"));
+        minimumTotal.setPrefWidth(150);
+        TextField maximumTotal = new TextField();
+        maximumTotal.setPromptText(Localization.text("Ví dụ: 500000"));
+        maximumTotal.setPrefWidth(150);
 
         Button generate = new Button(module.actionLabel());
         generate.getStyleClass().add("button-primary");
@@ -1669,11 +1862,15 @@ public class PageRenderer {
         print.getStyleClass().add("button-secondary");
         export.setDisable(true);
         print.setDisable(true);
-        FlowPane periods = new FlowPane(10, 8, requiredReportField("Kỳ báo cáo", range), dates, preset);
+        FlowPane periods = new FlowPane(10, 8, requiredReportField("Kỳ báo cáo", range), dates, week, preset);
         FlowPane dimensions = new FlowPane(10, 8, reportField("Nhân viên", employee),
-                reportField("Thuốc / Sản phẩm", product), reportField("Danh mục", category));
+                reportField("Khách hàng", customer), reportField("Thuốc / Sản phẩm", product),
+                reportField("Danh mục", category));
+        FlowPane amountFilters = new FlowPane(10, 8,
+                reportField("Từ tổng tiền (VNĐ)", minimumTotal),
+                reportField("Đến tổng tiền (VNĐ)", maximumTotal));
         Label filterError = formErrorLabel();
-        VBox filters = new VBox(12, periods, dimensions, new FlowPane(10, 8, generate), filterError);
+        VBox filters = new VBox(12, periods, dimensions, amountFilters, new FlowPane(10, 8, generate), filterError);
         filters.getStyleClass().add("filter-bar");
 
         Label appliedFilters = new Label();
@@ -1682,11 +1879,17 @@ public class PageRenderer {
         Label orderCountNote = new Label(Localization.text("Một đơn có thể được tính vào nhiều thuốc hoặc danh mục."));
         orderCountNote.setWrapText(true);
         orderCountNote.getStyleClass().add("report-note");
+        Label customerBreakdownNote = new Label(Localization.text(
+                "Hóa đơn không gắn hồ sơ khách hàng không xuất hiện trong phân tích khách hàng."));
+        customerBreakdownNote.setWrapText(true);
+        customerBreakdownNote.getStyleClass().add("report-note");
         ComboBox<ReportView> view = reportCombo(List.of(ReportView.values()),
                 option -> Localization.text(option.label));
         orderCountNote.visibleProperty().bind(view.valueProperty().isEqualTo(ReportView.PRODUCTS)
                 .or(view.valueProperty().isEqualTo(ReportView.CATEGORIES)));
         orderCountNote.managedProperty().bind(orderCountNote.visibleProperty());
+        customerBreakdownNote.visibleProperty().bind(view.valueProperty().isEqualTo(ReportView.CUSTOMERS));
+        customerBreakdownNote.managedProperty().bind(customerBreakdownNote.visibleProperty());
         FlowPane summary = new FlowPane(12, 8);
         summary.getStyleClass().add("demo-summary");
         FlowPane charts = new FlowPane(16, 16);
@@ -1694,7 +1897,8 @@ public class PageRenderer {
         RenderedTable table = createTable(module, sales, List.of());
         FlowPane actions = new FlowPane(10, 8, reportField("Xem theo", view), export, print);
         actions.setAlignment(Pos.BOTTOM_LEFT);
-        VBox result = new VBox(16, appliedFilters, summary, actions, charts, orderCountNote, table.table());
+        VBox result = new VBox(16, appliedFilters, summary, actions, charts,
+                orderCountNote, customerBreakdownNote, table.table());
         ObjectProperty<SalesReport> displayed = new SimpleObjectProperty<>();
         result.visibleProperty().bind(displayed.isNotNull());
         result.managedProperty().bind(result.visibleProperty());
@@ -1745,6 +1949,7 @@ public class PageRenderer {
         Runnable loadOptions = () -> {
             SalesReport.FilterOptions options = sales.salesReportOptions();
             setReportOptions(employee, all, options.employees());
+            setReportOptions(customer, all, options.customers());
             setReportOptions(product, all, options.products());
             setReportOptions(category, all, options.categories());
         };
@@ -1756,20 +1961,34 @@ public class PageRenderer {
                     optionsLoaded[0] = true;
                 }
                 ReportRange selectedRange = range.getValue();
-                ReportDates bounds = selectedRange == ReportRange.CUSTOM
-                        ? new ReportDates(readReportDate(from), readReportDate(to))
-                        : salesReportPreset(selectedRange, year.getText(), selection.getValue());
+                ReportDates bounds;
+                if (selectedRange == ReportRange.CUSTOM) {
+                    bounds = new ReportDates(readReportDate(from), readReportDate(to));
+                } else if (selectedRange == ReportRange.WEEK) {
+                    LocalDate weekStart = weekDate.getValue().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY));
+                    bounds = new ReportDates(weekStart, weekStart.plusDays(6));
+                } else {
+                    bounds = salesReportPreset(selectedRange, year.getText(), selection.getValue());
+                }
                 SalesReport.Filter filter = new SalesReport.Filter(bounds.from(), bounds.to(),
                         reportOptionId(employee.getValue()), reportOptionId(product.getValue()),
-                        reportOptionId(category.getValue()));
+                        reportOptionId(category.getValue()), reportOptionId(customer.getValue()),
+                        parseReportAmount(minimumTotal.getText()), parseReportAmount(maximumTotal.getText()));
                 SalesReport report = selectedRange.period == null ? sales.salesReport(filter)
                         : sales.salesReport(filter, selectedRange.period);
                 List<String> applied = new ArrayList<>();
                 applied.add(report.start() + " – " + report.endExclusive().minusDays(1));
-                for (SalesReport.Option option : List.of(employee.getValue(), product.getValue(), category.getValue())) {
+                for (SalesReport.Option option : List.of(
+                        employee.getValue(), customer.getValue(), product.getValue(), category.getValue())) {
                     if (option.id() != 0) {
                         applied.add(option.label());
                     }
+                }
+                if (filter.minimumTotal() != null) {
+                    applied.add(Localization.text("Từ tổng tiền") + ": " + filter.minimumTotal().toPlainString());
+                }
+                if (filter.maximumTotal() != null) {
+                    applied.add(Localization.text("Đến tổng tiền") + ": " + filter.maximumTotal().toPlainString());
                 }
                 appliedFilters.setText(String.join(" · ", applied));
                 displayed.set(report);
@@ -1840,7 +2059,7 @@ public class PageRenderer {
                 }
             }
         });
-        picker.getEditor().setText(date.toString());
+        picker.getEditor().setText(date == null ? "" : date.toString());
         return picker;
     }
 
@@ -1863,6 +2082,22 @@ public class PageRenderer {
         }
         LocalDate first = range.period.start(Integer.parseInt(rawYear), range == ReportRange.YEAR ? 1 : selection);
         return new ReportDates(first, range.period.endExclusive(first).minusDays(1));
+    }
+
+    static BigDecimal parseReportAmount(String raw) {
+        String value = raw.strip();
+        if (value.isEmpty()) {
+            return null;
+        }
+        if (!value.matches("[0-9]+|[0-9]{1,3}(?:[.,\\s][0-9]{3})+")) {
+            throw new IllegalArgumentException(Localization.text(
+                    "Số tiền phải là số nguyên không âm, có thể dùng dấu tách hàng nghìn."));
+        }
+        String digits = value.replaceAll("[.,\\s]", "");
+        if (digits.length() > 10) {
+            throw new IllegalArgumentException(Localization.text("Số tiền vượt quá giới hạn của hóa đơn."));
+        }
+        return new BigDecimal(digits);
     }
 
     static List<ModuleRow> salesReportOutput(SalesReport report, SalesReport.Totals totals) {
@@ -2555,7 +2790,7 @@ public class PageRenderer {
             return false;
         }
 
-        LocalDate movementDate = parseInventoryDateSafe(values.get(0));
+        LocalDate movementDate = parseDatePrefix(values.get(0));
         if (movementDate != null
                 && ((movementFrom != null && movementDate.isBefore(movementFrom))
                 || (movementTo != null && movementDate.isAfter(movementTo)))) {
@@ -2581,7 +2816,7 @@ public class PageRenderer {
         };
     }
 
-    private static LocalDate parseInventoryDateSafe(String value) {
+    private static LocalDate parseDatePrefix(String value) {
         if (value == null || value.isBlank()) {
             return null;
         }
@@ -2603,7 +2838,7 @@ public class PageRenderer {
                 || "—".equals(value.trim()) || "-".equals(value.trim())) {
             return null;
         }
-        return parseInventoryDateSafe(value);
+        return parseDatePrefix(value);
     }
 
     private LocalDate parseInventoryDate(String value) {
@@ -2689,6 +2924,12 @@ public class PageRenderer {
             throws IOException {
         List<ModuleRow> exportRows = switch (module.id()) {
             case "UC-10", "UC-11" -> catalogReportExportRows(module.id(), rows);
+            case "UC-05", "UC-06", "UC-15" -> Localization.isEnglish()
+                    ? rows.stream().map(row -> new ModuleRow(row.id(),
+                            java.util.stream.IntStream.range(0, row.values().size())
+                                    .mapToObj(index -> reportCellText(module.id(), index, row.values().get(index)))
+                                    .toList())).toList()
+                    : rows;
             default -> rows;
         };
         try (BufferedWriter writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
@@ -2924,11 +3165,11 @@ public class PageRenderer {
                 if ("UC-08".equals(module.id())) {
                     value = Localization.productText(value);
                 }
-                if ("UC-15".equals(module.id()) && columnIndex == 2) {
-                    value = Localization.movementTypeText(value);
+                if ("UC-03".equals(module.id()) && columnIndex == 4) {
+                    value = Localization.scheduleNoteText(value);
                 }
-                if ("UC-15".equals(module.id()) && columnIndex == 4) {
-                    value = Localization.inventoryMovementNoteText(value);
+                if (module.report()) {
+                    value = reportCellText(module.id(), columnIndex, value);
                 }
                 if (("UC-17".equals(module.id()) && columnIndex == 4)
                         || ("UC-19".equals(module.id()) && columnIndex >= 2)) {
@@ -3036,10 +3277,7 @@ public class PageRenderer {
                         .toList();
                 charts.getChildren().add(chartCard("Phút đi trễ theo nhân viên", barChart(
                         "Nhân viên", "Phút", names, seriesFromList("Đi trễ", lateMinutes))));
-                long lateCount = attendance.stream()
-                        .filter(row -> row.values().get(4).contains("Trễ")
-                                || row.values().get(4).toLowerCase(Locale.ROOT).contains("late"))
-                        .count();
+                long lateCount = lateMinutes.stream().filter(minutes -> minutes.intValue() > 0).count();
                 charts.getChildren().add(chartCard("Tỷ lệ đúng giờ", pieChart(
                         "Trạng thái", "Đúng giờ", attendance.size() - lateCount,
                         "Đi trễ", lateCount)));
@@ -3087,7 +3325,7 @@ public class PageRenderer {
                         pieChart("Loại biến động", seriesPairs(movementTypes, movementCounts))));
             }
             default -> throw new IllegalArgumentException(
-                    "Chưa cấu hình biểu đồ cho báo cáo " + module.id());
+                    Localization.text("Chưa cấu hình biểu đồ cho báo cáo ") + module.id());
         }
         return charts;
     }
@@ -3266,7 +3504,8 @@ public class PageRenderer {
     }
 
     private int parseLateMinutes(String status) {
-        if (!status.contains("Trễ") && !status.toLowerCase(Locale.ROOT).contains("late")) {
+        if (!status.contains("Trễ") && !status.startsWith("Đi muộn ")
+                && !status.toLowerCase(Locale.ROOT).contains("late")) {
             return 0;
         }
         String digits = status.replaceAll("[^0-9]", "");
@@ -3274,6 +3513,21 @@ public class PageRenderer {
             throw new IllegalArgumentException("Late attendance status must include the delay in minutes.");
         }
         return Integer.parseInt(digits);
+    }
+
+    private static String reportCellText(String moduleId, int index, String value) {
+        if (Localization.isEnglish() && "UC-10".equals(moduleId) && index == 2) {
+            return categoryTrendCountsInEnglish(value);
+        }
+        if ("UC-15".equals(moduleId)) {
+            return switch (index) {
+                case 2 -> Localization.movementTypeText(value);
+                case 3 -> Localization.text(value);
+                case 4 -> Localization.inventoryMovementNoteText(value);
+                default -> value;
+            };
+        }
+        return Localization.attendanceReportText(moduleId, index, value);
     }
 
     private double parseSignedQuantity(String quantity) {
@@ -3506,7 +3760,7 @@ public class PageRenderer {
 
         addReceiptDetailColumn(table, "Mã sản phẩm", detail -> detail.productCode(), 110);
         addReceiptDetailColumn(table, "Tên sản phẩm", detail -> detail.productName(), 180);
-        addReceiptDetailColumn(table, "Đơn vị", detail -> detail.unitName(), 80);
+        addReceiptDetailColumn(table, "Đơn vị", detail -> Localization.saleUnitText(detail.unitName()), 80);
         addReceiptDetailColumn(table, "Mã lô", detail -> detail.batchCode(), 110);
         addReceiptDetailColumn(table, "Hạn sử dụng",
                 detail -> detail.expiryDate() == null ? "Chưa có hạn sử dụng" : detail.expiryDate().toString(), 115);
@@ -4308,7 +4562,7 @@ public class PageRenderer {
                 input = dateInput;
             } else if ("UC-03".equals(module.id()) && index == 3) {
                 ComboBox<String> statusInput = new ComboBox<>();
-                statusInput.getItems().setAll("PLANNED", "CONFIRMED", "COMPLETED", "CANCELLED");
+                statusInput.getItems().setAll("PLANNED", "COMPLETED", "CANCELLED");
                 String existingStatus = existingRow == null ? "PLANNED" : existingRow.values().get(index);
                 statusInput.setValue("Chờ".equalsIgnoreCase(existingStatus) ? "PLANNED" : existingStatus);
                 statusInput.getStyleClass().add("text-input");

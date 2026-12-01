@@ -169,6 +169,13 @@ class LocalizationTest {
             Localization.toggleLanguage();
         }
         try {
+            ModuleCatalog.MODULES.stream()
+                    .filter(module -> Set.of("UC-01", "UC-02", "UC-03", "UC-04", "UC-05", "UC-06").contains(module.id()))
+                    .map(Localization::localize)
+                    .flatMap(module -> Stream.of(
+                            Stream.of(module.title(), module.group(), module.description(), module.actionLabel()),
+                            module.columns().stream(), module.formFields().stream()).flatMap(stream -> stream))
+                    .forEach(label -> assertTrue(!label.matches(".*[À-ỹ].*"), () -> "Untranslated label: " + label));
             assertEquals("Employee Workspace",
                     Localization.text("Không gian làm việc của nhân viên"));
             assertEquals("Work Functions", Localization.text("Chức năng công việc"));

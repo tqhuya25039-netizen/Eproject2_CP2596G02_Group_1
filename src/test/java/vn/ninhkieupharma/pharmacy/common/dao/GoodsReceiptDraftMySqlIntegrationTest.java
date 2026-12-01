@@ -69,12 +69,15 @@ class GoodsReceiptDraftMySqlIntegrationTest {
             String cancelledBatchCode = batchCode + "-CANCEL";
             var cancellable = staffDao.createGoodsReceiptDraft(staffId,
                     request(supplierId, productId, locationId, cancelledBatchCode, "1"));
+            assertEquals(List.of(cancelledBatchCode), staffDao.findGoodsReceiptDetails(cancellable.id())
+                    .stream().map(InventoryWorkflowDAO.ReceiptDetail::batchCode).toList());
             staffDao.cancelGoodsReceiptDraft(staffId, cancellable.id());
             assertFalse(receiptExists(cancellable.id()));
             assertTrue(staffDao.findAll("UC-12").stream()
                     .noneMatch(row -> row.id().equals(cancellable.id())));
             assertEquals(0, draftLineCount(cancellable.id()));
-            assertEquals(0, staffDao.findGoodsReceiptDetails(cancellable.id()).size());
+            assertThrows(IllegalArgumentException.class,
+                    () -> staffDao.findGoodsReceiptDetails(cancellable.id()));
             assertTrue(inventoryQuantity(productId, locationId, cancelledBatchCode).signum() == 0);
             assertThrows(IllegalArgumentException.class,
                     () -> staffDao.findGoodsReceiptDraft(cancellable.id()));
