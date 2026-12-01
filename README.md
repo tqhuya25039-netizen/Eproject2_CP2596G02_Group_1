@@ -1,53 +1,53 @@
 # Ninh Kieu Pharma
 
-Ứng dụng JavaFX quản lý nhà thuốc, dùng MySQL để lưu dữ liệu nhân sự, sản phẩm, tồn kho và bán hàng.
+A JavaFX pharmacy management application that uses MySQL to store staff, product, inventory, and sales data.
 
 ## Install on Windows x64
 
-1. Run `NinhKieuPharma-Setup-1.0.1-x64.exe` and open **NinhKieuPharma** from the Start menu or the desktop shortcut. The installer includes Java and JavaFX. The application requires access to a MySQL 8.0.16 or later server.
+1. Run `NinhKieuPharma-Setup-1.0.1-x64.exe`, then open **NinhKieuPharma** from the Start menu or desktop shortcut. The installer includes Java and JavaFX. The application requires access to a MySQL 8.0.16 or later server.
 2. On first launch, enter the MySQL host, port, username, and password. Select **Test Connection** to verify the connection and list the databases available to your MySQL account.
-3. Select **Use an existing database** to sign in with an existing application account. Select **Create a new database** to set up the schema and create the first administrator. **Load sample data** is optional and off by default.
+3. Select **Use an existing database** to sign in with an existing application account. Select **Create a new database** to create the schema and initial administrator account. **Load sample data** is optional and disabled by default.
 
 The application saves settings per Windows account and protects the MySQL password with Windows DPAPI. To change the connection, open **Ninh Kieu Pharma - Database Setup** from the Start menu. Creating a database requires a MySQL account with permission to create databases and tables.
 
 ### Rebuild the installer
 
-On Windows x64, run `.\environment\build-windows.ps1` in PowerShell with JDK 21 or later and Maven. A full installer build also needs WiX; with JDK 21 or 22, use WiX 3 and pass its directory with `-WixBin`. Use `-AppImageOnly` to build only the standalone application directory. Output goes to a versioned package folder under `build/`, containing the runnable app image, a copy of this guide, and (unless `-AppImageOnly` is specified) the Windows installer.
+On Windows x64, run `.\environment\build-windows.ps1` in PowerShell with JDK 21 or later and Maven. A full installer build also requires WiX; with JDK 21 or 22, use WiX 3 and pass its directory with `-WixBin`. Use `-AppImageOnly` to build only the standalone application directory. Output goes to a versioned package folder under `build/`, containing the runnable app image, a copy of this guide, and (unless `-AppImageOnly` is specified) the Windows installer.
 
-## Chạy mã nguồn trên Windows
+## Run from source on Windows
 
-1. Cài JDK 21 trở lên, Maven 3.9 trở lên và MySQL 8.0.16 trở lên. Kiểm tra `java -version` và `mvn -version` trong terminal. Trình chạy cũng nhận Maven qua `MAVEN_HOME` hoặc bản đi kèm NetBeans trong Program Files.
-2. Khởi động MySQL. Nhập [`environment/01_schema_nkp_db.sql`](environment/01_schema_nkp_db.sql) để tạo database `nkp_db` và các bảng. Chọn database vừa tạo rồi nhập [`environment/02_seed_nkp_db.sql`](environment/02_seed_nkp_db.sql) để nạp dữ liệu mẫu và tài khoản `admin_demo`. Có thể dùng MySQL Workbench hoặc phpMyAdmin.
-3. Mở PowerShell ở thư mục gốc dự án và chạy `.\environment\run.bat`. Khi được hỏi, nhập thông tin kết nối MySQL và đặt mật khẩu ban đầu cho `admin_demo`. Script gợi ý máy chủ `127.0.0.1`, cổng `3306`, database `nkp_db` và tài khoản MySQL `root`.
-4. Đăng nhập bằng `admin_demo` và mật khẩu vừa đặt. Để thử vai trò nhân viên, mở **Nhân viên & tài khoản (UC-01)** và tạo tài khoản `STAFF`.
+1. Install JDK 21 or later, Maven 3.9 or later, and MySQL 8.0.16 or later. Check `java -version` and `mvn -version` in a terminal. The launcher can also find Maven through `MAVEN_HOME` or a NetBeans installation under Program Files.
+2. Start MySQL. Import [`environment/01_schema_nkp_db.sql`](environment/01_schema_nkp_db.sql) to create the `nkp_db` database and its tables. Select the new database, then import [`environment/02_seed_nkp_db.sql`](environment/02_seed_nkp_db.sql) to load sample data and the `admin_demo` account. You can use MySQL Workbench or phpMyAdmin.
+3. Open PowerShell in the project root and run `.\environment\run.bat`. When prompted, enter the MySQL connection settings and set an initial password for `admin_demo`. The script suggests host `127.0.0.1`, port `3306`, database `nkp_db`, and MySQL user `root`.
+4. Sign in as `admin_demo` with the password you just set. To try the staff role, open **Employees & Accounts (UC-01)** and create a `STAFF` account.
 
-Script lưu cấu hình trên máy vào `environment/.env`. Git bỏ qua file này. Chạy `.\environment\run.bat /setup` để đổi cấu hình.
+The script saves local settings to `environment/.env`, which Git ignores. Run `.\environment\run.bat /setup` to change the settings.
 
-Để tạo database thử riêng, đổi tên `nkp_db` trong hai câu lệnh `CREATE DATABASE` và `USE` của bản sao file schema. Sau khi tạo, chọn database thử trước khi nhập file dữ liệu mẫu. Dùng cùng tên database khi chạy `.\environment\run.bat /setup`.
+To create a separate test database, change `nkp_db` in the `CREATE DATABASE` and `USE` statements in a copy of the schema file. After creating the database, select it before importing the sample data. Use the same database name when running `.\environment\run.bat /setup`.
 
-## Chạy trực tiếp bằng Maven
+## Run directly with Maven
 
-Đặt các biến môi trường sau trong phiên terminal hoặc cấu hình chạy của IDE rồi chạy `mvn clean javafx:run` tại thư mục gốc dự án. Maven xóa đầu ra build cũ trong `target`, biên dịch lại và khởi động ứng dụng.
+Set the following environment variables in your terminal session or IDE run configuration, then run `mvn clean javafx:run` from the project root. Maven deletes old build output under `target`, recompiles the application, and starts it.
 
-| Biến môi trường | Giá trị |
+| Environment variable | Description |
 | --- | --- |
-| `PHARMACY_DB_HOST` | Máy chủ MySQL, mặc định `127.0.0.1` |
-| `PHARMACY_DB_PORT` | Cổng MySQL, mặc định `3306` |
-| `PHARMACY_DB_NAME` | Tên database, mặc định `nkp_db` |
-| `PHARMACY_DB_USER` | Tài khoản MySQL, mặc định `root` |
-| `PHARMACY_DB_PASSWORD` | Mật khẩu MySQL, mặc định để trống |
-| `PHARMACY_SAMPLE_ADMIN_PASSWORD` | Mật khẩu tự chọn cho lần đầu khởi tạo `admin_demo` |
+| `PHARMACY_DB_HOST` | MySQL host; defaults to `127.0.0.1` |
+| `PHARMACY_DB_PORT` | MySQL port; defaults to `3306` |
+| `PHARMACY_DB_NAME` | Database name; defaults to `nkp_db` |
+| `PHARMACY_DB_USER` | MySQL username; defaults to `root` |
+| `PHARMACY_DB_PASSWORD` | MySQL password; defaults to empty |
+| `PHARMACY_SAMPLE_ADMIN_PASSWORD` | Password to set when initializing `admin_demo` for the first time |
 
-## Quan hệ trong database
+## Database relationships
 
-`employees` lưu hồ sơ nhân viên và thông tin tài khoản trên cùng một dòng. `schedule_assignments` lưu cả phân ca và dữ liệu chấm công. Cờ `has_attendance` phân biệt ca chưa có bản ghi với ca có ghi nhận vắng mặt.
+`employees` stores staff profiles and account information in the same row. `schedule_assignments` stores both shift assignments and attendance records. The `has_attendance` flag distinguishes a shift without an attendance record from one with an absence record.
 
-Mỗi khóa ngoại trong schema là một liên kết 1–n. Các cặp như nhà cung cấp và sản phẩm, hóa đơn và sản phẩm, hoặc nhân viên và lịch làm được nối lần lượt qua `supplier_products`, `sale_items` và `schedule_assignments`.
+Each foreign key in the schema represents a one-to-many relationship. Many-to-many relationships, such as suppliers and products, invoices and products, or employees and work schedules, are joined through `supplier_products`, `sale_items`, and `schedule_assignments`, respectively.
 
-## Kiểm thử
+## Tests
 
-Chạy `mvn test`. Có thể bật thêm các ca kiểm thử bằng biến môi trường sau, với giá trị `true`.
+Run `mvn test`. You can enable additional tests by setting the following environment variables to `true`.
 
-- `PHARMACY_DB_INTEGRATION_TEST` kiểm tra schema MySQL đã cấu hình.
-- `PHARMACY_DB_WRITE_INTEGRATION_TEST` bật kiểm thử ghi. Tài khoản MySQL cần quyền tạo và xóa database thử, cùng quyền tạo trigger trong database thử.
-- `PHARMACY_UI_INTEGRATION_TEST` bật kiểm thử JavaFX trên máy có giao diện đồ họa.
+- `PHARMACY_DB_INTEGRATION_TEST` runs integration tests against the configured MySQL schema.
+- `PHARMACY_DB_WRITE_INTEGRATION_TEST` enables database write tests. The MySQL account needs permission to create and drop test databases and create triggers in the test database.
+- `PHARMACY_UI_INTEGRATION_TEST` enables JavaFX integration tests on a machine with a graphical desktop.
