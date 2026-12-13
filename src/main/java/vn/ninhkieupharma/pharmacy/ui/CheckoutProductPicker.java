@@ -119,8 +119,7 @@ final class CheckoutProductPicker extends VBox {
             results.scrollTo(0);
             SaleProduct first = matches.getFirst();
             String identifier = query.strip();
-            if (matches.size() == 1 || first.barcode().equalsIgnoreCase(identifier)
-                    || first.code().equalsIgnoreCase(identifier)) {
+            if (matches.size() == 1 || first.code().equalsIgnoreCase(identifier)) {
                 results.getSelectionModel().selectFirst();
             }
         }

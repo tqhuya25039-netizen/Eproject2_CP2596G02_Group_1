@@ -142,7 +142,7 @@ class CheckoutUiIntegrationTest {
 
             var search = (TextField) page.lookup("#checkout-product-search");
             var products = (ListView<SaleProduct>) page.lookup("#checkout-product-results");
-            assertEquals("Product name, code, barcode, or ingredient", search.getPromptText());
+            assertEquals("Product name, code, or ingredient", search.getPromptText());
             assertTrue(button(page, "Add to cart").isDisabled());
             search.setText("nonexistent-product");
             assertTrue(products.getItems().isEmpty());
@@ -156,9 +156,9 @@ class CheckoutUiIntegrationTest {
             search.setText("natri clorid 0.9");
             assertEquals(List.of(repository.product), products.getItems());
 
-            search.setText(repository.product.barcode());
+            search.setText(repository.product.code());
             pressEnter(search);
-            search.setText(repository.product.barcode());
+            search.setText(repository.product.code());
             pressEnter(search);
             assertEquals(1, page.lookupAll(".checkout-line").size());
             TextField initialQuantity = textField(page, "Số lượng");
@@ -194,13 +194,13 @@ class CheckoutUiIntegrationTest {
             ((CheckBox) prescribed.lookup("#checkout-dose-evening")).fire();
             ((TextField) prescribed.lookup("#checkout-dose-notes")).setText("Test note");
 
-            search.setText(repository.product.barcode());
+            search.setText(repository.product.code());
             pressEnter(search);
             var addOn = (VBox) cart.getChildren().getLast();
             assertTrue(((RadioButton) addOn.lookup("#checkout-line-add-on")).isSelected());
             assertEquals(2, cart.getChildren().size());
 
-            search.setText(repository.prescriptionOnly.barcode());
+            search.setText(repository.prescriptionOnly.code());
             pressEnter(search);
             var required = (VBox) cart.getChildren().getLast();
             assertTrue(((RadioButton) required.lookup("#checkout-line-prescribed")).isSelected());
@@ -541,12 +541,12 @@ class CheckoutUiIntegrationTest {
         private String customerBirthDate = "1992";
         private final SaleProduct product = new SaleProduct(UUID.randomUUID(), "SP01", "Nước muối 0,9%",
                 "box", false, BigDecimal.valueOf(25000), BigDecimal.valueOf(100),
-                List.of("Natri clorid 0,9%"), "8930000001009");
+                List.of("Natri clorid 0,9%"));
         private final SaleProduct otherProduct = new SaleProduct(UUID.randomUUID(), "SP02", "Nước muối 3%",
                 "box", false, BigDecimal.valueOf(30000), BigDecimal.ZERO,
-                List.of("Natri clorid 3%"), "8930000002008");
+                List.of("Natri clorid 3%"));
         private final SaleProduct prescriptionOnly = new SaleProduct(UUID.randomUUID(), "SP03", "Test Rx product",
-                "box", true, BigDecimal.valueOf(30000), BigDecimal.TEN, List.of(), "8930000003007");
+                "box", true, BigDecimal.valueOf(30000), BigDecimal.TEN, List.of());
         private SalePendingOrder pending;
         private String status;
         private String saveError;

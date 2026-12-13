@@ -42,8 +42,11 @@ import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
 import javafx.scene.control.MenuButton;
 import javafx.scene.control.PasswordField;
+import javafx.scene.control.RadioButton;
 import javafx.scene.control.SelectionMode;
 import javafx.scene.control.ScrollPane;
+import javafx.scene.control.Spinner;
+import javafx.scene.control.SpinnerValueFactory;
 import javafx.scene.control.Tab;
 import javafx.scene.control.TabPane;
 import javafx.scene.control.TitledPane;
@@ -54,6 +57,7 @@ import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.control.TextFormatter;
 import javafx.scene.control.TextInputControl;
+import javafx.scene.control.ToggleGroup;
 import javafx.scene.control.Tooltip;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.ColumnConstraints;
@@ -142,6 +146,7 @@ import java.util.UUID;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.IntStream;
 import javafx.util.StringConverter;
@@ -165,6 +170,13 @@ public class PageRenderer {
     private static final Pattern CATEGORY_TREND_COUNTS =
             Pattern.compile("(\\d+) SP \\((\\d+) dạng / (\\d+) NCC\\)");
     private static final Pattern INVOICE_ACCENTS = Pattern.compile("\\p{M}+");
+    private static final Pattern USD_AMOUNT_INPUT = Pattern.compile("(?:\\d{1,10}(?:\\.\\d{0,2})?)?");
+    private static final List<String> DOSAGE_FORM_OPTIONS = List.of(
+            "Viên nén", "Viên nang", "Viên nang mềm", "Viên sủi", "Viên nhai", "Viên ngậm",
+            "Bột uống", "Siro", "Dung dịch", "Hỗn dịch", "Thuốc nhỏ mắt", "Thuốc nhỏ tai",
+            "Thuốc xịt", "Kem", "Gel", "Thuốc mỡ", "Dung dịch tiêm", "Miếng dán");
+    private static final List<String> PRODUCT_UNIT_OPTIONS = List.of(
+            "Viên", "Vỉ", "Hộp", "Chai", "Gói", "Tuýp", "Lọ", "Ống", "Miếng", "Cái");
 
     private enum InvoicePeriod {
         ALL("Tất cả", null), CUSTOM("Khoảng ngày", null),
@@ -2488,8 +2500,8 @@ public class PageRenderer {
         TextField maximumPrice = null;
         for (int index = 0; index < module.columns().size(); index++) {
             if (index == 5) {
-                minimumPrice = createPriceFilterField("Giá bán từ (VNĐ)");
-                maximumPrice = createPriceFilterField("Giá bán đến (VNĐ)");
+                minimumPrice = createPriceFilterField("Giá bán từ (USD)");
+                maximumPrice = createPriceFilterField("Giá bán đến (USD)");
                 HBox priceRange = new HBox(8,
                         minimumPrice, new Label("–"), maximumPrice);
                 priceRange.setAlignment(Pos.CENTER_LEFT);
@@ -2497,6 +2509,9 @@ public class PageRenderer {
                 continue;
             }
             if (index == 9) {
+                continue;
+            }
+            if (index == 10 || index == 11) {
                 continue;
             }
             Node field;
@@ -2602,8 +2617,14 @@ public class PageRenderer {
             ProductFilters filters) {
         BigDecimal minimumPrice = parseProductPriceBound(filters.minimumPrice().getText());
         BigDecimal maximumPrice = parseProductPriceBound(filters.maximumPrice().getText());
+        if (minimumPrice != null) {
+            minimumPrice = exchangeRateService.convertUsdToVnd(minimumPrice);
+        }
+        if (maximumPrice != null) {
+            maximumPrice = exchangeRateService.convertUsdToVnd(maximumPrice);
+        }
 
-        List<String> columnQueries = new ArrayList<>(Collections.nCopies(10, ""));
+        List<String> columnQueries = new ArrayList<>(Collections.nCopies(12, ""));
         for (int index = 0; index < filters.fields().size(); index++) {
             int columnIndex = filters.columnIndexes().get(index);
             String value = productFilterValue(filters.fields().get(index));
@@ -2646,20 +2667,21 @@ public class PageRenderer {
             BigDecimal minimumPrice,
             BigDecimal maximumPrice) {
         List<String> values = row.values();
-        if (values.size() != 10 || columnQueries.size() != 10) {
-            throw new IllegalArgumentException("Product filters require 10 product columns.");
+        if (values.size() != 12 || columnQueries.size() != 12) {
+            throw new IllegalArgumentException("Product filters require 12 product columns.");
         }
 
-        String searchableRow = values.stream()
-                .map(value -> value + " " + Localization.text(value))
+        String searchableRow = values.subList(0, 10).stream()
+                .map(value -> normalizeProductSearch(value + " " + Localization.text(value)))
                 .reduce("", (left, right) -> left + " " + right)
-                .toLowerCase(Locale.ROOT);
-        if (!normalize(searchQuery).isBlank() && !searchableRow.contains(normalize(searchQuery))) {
+                .trim();
+        if (!normalizeProductSearch(searchQuery).isBlank()
+                && !searchableRow.contains(normalizeProductSearch(searchQuery))) {
             return false;
         }
         for (int index = 0; index < columnQueries.size(); index++) {
-            String query = normalize(columnQueries.get(index));
-            String cellValue = normalize(values.get(index) + " " + Localization.text(values.get(index))
+            String query = normalizeProductSearch(columnQueries.get(index));
+            String cellValue = normalizeProductSearch(values.get(index) + " " + Localization.text(values.get(index))
                     + " " + Localization.productText(values.get(index)));
             if (!query.isBlank() && !cellValue.contains(query)) {
                 return false;
@@ -2669,6 +2691,13 @@ public class PageRenderer {
         BigDecimal price = new BigDecimal(values.get(5));
         return (minimumPrice == null || price.compareTo(minimumPrice) >= 0)
                 && (maximumPrice == null || price.compareTo(maximumPrice) <= 0);
+    }
+
+    private static String normalizeProductSearch(String value) {
+        String decomposed = Normalizer.normalize(
+                value == null ? "" : value.toLowerCase(Locale.ROOT).replace('đ', 'd'),
+                Normalizer.Form.NFD);
+        return INVOICE_ACCENTS.matcher(decomposed).replaceAll("").trim();
     }
 
     private InventoryFilters createInventoryFilters() {
@@ -3142,6 +3171,9 @@ public class PageRenderer {
         for (int index = 0; index < module.columns().size(); index++) {
             final int columnIndex = index;
             TableColumn<ModuleRow, String> column = new TableColumn<>(module.columns().get(index));
+            if ("UC-08".equals(module.id()) && (index == 10 || index == 11)) {
+                column.setVisible(false);
+            }
             double columnWidth = reportColumnWidth(module.id(), index);
             if (columnWidth > 0) {
                 column.setMinWidth(columnWidth);
@@ -3161,7 +3193,7 @@ public class PageRenderer {
                             .format(Long.parseLong(value));
                 }
                 if ("UC-08".equals(module.id()) && columnIndex == 5 && !value.isBlank()) {
-                    value = formatInventoryMoney(new BigDecimal(value));
+                    value = formatProductMoney(new BigDecimal(value));
                 }
                 if ("UC-08".equals(module.id())) {
                     value = Localization.productText(value);
@@ -4587,7 +4619,15 @@ public class PageRenderer {
                 TextField textField = new TextField();
                 textField.setPromptText(fieldLabels.get(index));
                 textField.getStyleClass().add("text-input");
-                if (existingRow != null) {
+                if ("UC-09".equals(module.id()) && index == 2) {
+                    restrictSupplierPhoneInput(textField);
+                }
+                if ("UC-09".equals(module.id()) && index == 0) {
+                    textField.setText(existingRow == null
+                            ? nextCatalogCode("NCC", featureService.findAll(module), 0)
+                            : existingRow.values().get(0));
+                    textField.setEditable(false);
+                } else if (existingRow != null) {
                     String value = Localization.text(existingRow.values().get(index));
                     if ("UC-04".equals(module.id()) && index >= 2) {
                         value = formatAttendanceInput(value);
@@ -4606,8 +4646,14 @@ public class PageRenderer {
                     || currentEmployeeName != null && index == 0))) {
                 input.setDisable(true);
             }
-            Label label = new Label(fieldLabels.get(index));
-            label.getStyleClass().add("field-label");
+            Node label;
+            if (isRequiredCatalogField(module.id(), index)) {
+                label = requiredFieldLabel(fieldLabels.get(index), input);
+            } else {
+                Label optionalLabel = new Label(fieldLabels.get(index));
+                optionalLabel.getStyleClass().add("field-label");
+                label = optionalLabel;
+            }
             fields.add(label, 0, index);
             fields.add(input, 1, index);
             GridPane.setHgrow(input, Priority.ALWAYS);
@@ -4630,7 +4676,12 @@ public class PageRenderer {
             validationMessage.setManaged(false);
         }
         validationMessage.setVisible(false);
-        VBox content = new VBox(12, fields, note, validationMessage);
+        VBox content = new VBox(12);
+        content.getChildren().add(fields);
+        if ("UC-09".equals(module.id())) {
+            content.getChildren().add(supplierContactRequirementHint());
+        }
+        content.getChildren().addAll(note, validationMessage);
         dialog.getDialogPane().setContent(content);
         dialog.getDialogPane().setPrefWidth(620);
         dialog.setResultConverter(button -> button == ButtonType.OK ? ButtonType.OK : null);
@@ -4700,17 +4751,10 @@ public class PageRenderer {
             return duplicate ? "Tên danh mục này đã tồn tại." : null;
         }
         if ("UC-09".equals(module.id())) {
-            if (values.get(0).isBlank() || values.get(1).isBlank()) {
-                return "Mã nhà cung cấp và tên nhà cung cấp là bắt buộc.";
-            }
-            if (values.get(0).length() > 20 || values.get(1).length() > 150
-                    || values.get(2).length() > 20 || values.get(3).length() > 120
-                    || values.get(4).length() > 255) {
-                return "Thông tin nhà cung cấp vượt quá độ dài cho phép.";
-            }
-            if (!values.get(3).isBlank()
-                    && !values.get(3).matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+")) {
-                return "Email nhà cung cấp không hợp lệ.";
+            try {
+                RelationalFeatureModuleDAO.validateSupplierFields(values);
+            } catch (IllegalArgumentException exception) {
+                return exception.getMessage();
             }
             UUID existingId = existingRow == null ? null : existingRow.id();
             boolean duplicateCode = featureService.findAll(module).stream()
@@ -4773,11 +4817,43 @@ public class PageRenderer {
             ModuleRow existingRow) {
         List<String> oldValues = existingRow == null ? List.of() : existingRow.values();
         TextField code = productTextField(module, oldValues, 0, "");
+        if (existingRow == null) {
+            code.setText(nextCatalogCode("SP", featureServices.forModule(module).findAll(module), 0));
+        }
+        code.setEditable(false);
         TextField name = productTextField(module, oldValues, 1, "");
-        TextField dosageForm = productTextField(module, oldValues, 3, "");
-        TextField unit = productTextField(module, oldValues, 4, "");
+        ComboBox<String> dosageForm = productChoiceField(
+                DOSAGE_FORM_OPTIONS, productValue(oldValues, 3), "Chọn hoặc nhập dạng bào chế");
+        ComboBox<String> unit = productChoiceField(
+                PRODUCT_UNIT_OPTIONS, productValue(oldValues, 4), "Chọn hoặc nhập đơn vị");
         TextField price = productTextField(module, oldValues, 5, "");
-        TextField minimumAge = productTextField(module, oldValues, 9, "0");
+        restrictUsdAmountInput(price);
+        price.setPromptText("USD");
+        if (oldValues.size() > 5 && !oldValues.get(5).isBlank()) {
+            price.setText(exchangeRateService.convertVndToUsd(new BigDecimal(oldValues.get(5)))
+                    .setScale(2, java.math.RoundingMode.HALF_UP).toPlainString());
+        }
+        Spinner<Integer> minimumAge = new Spinner<>();
+        SpinnerValueFactory.IntegerSpinnerValueFactory ageFactory =
+                new SpinnerValueFactory.IntegerSpinnerValueFactory(
+                        0, 120, parseProductMinimumAge(productValue(oldValues, 9)));
+        ageFactory.setConverter(new StringConverter<>() {
+            @Override
+            public String toString(Integer value) {
+                return value == null ? "" : value.toString();
+            }
+
+            @Override
+            public Integer fromString(String value) {
+                return parseProductMinimumAge(value);
+            }
+        });
+        minimumAge.setValueFactory(ageFactory);
+        minimumAge.setEditable(true);
+        minimumAge.getEditor().setTextFormatter(new TextFormatter<String>(change ->
+                isValidProductAgeInput(change.getControlNewText()) ? change : null));
+        minimumAge.setMaxWidth(Double.MAX_VALUE);
+        minimumAge.getStyleClass().add("text-input");
 
         ComboBox<String> category = new ComboBox<>();
         category.setMaxWidth(Double.MAX_VALUE);
@@ -4799,7 +4875,7 @@ public class PageRenderer {
         List<String> selectedSuppliers = new ArrayList<>();
         String oldSupplierValue = productValue(oldValues, 8);
         if (!oldSupplierValue.isBlank()) {
-            for (String supplier : oldSupplierValue.split(",")) {
+            for (String supplier : oldSupplierValue.split("\\s*\\|\\s*")) {
                 String trimmed = supplier.trim();
                 if (!trimmed.isEmpty() && !selectedSuppliers.contains(trimmed)) {
                     selectedSuppliers.add(trimmed);
@@ -4826,7 +4902,7 @@ public class PageRenderer {
         }
         Runnable updateSupplierLabel = () -> suppliers.setText(selectedSuppliers.isEmpty()
                 ? Localization.text("Chọn nhà cung cấp")
-                : Localization.productText(String.join(", ", selectedSuppliers)));
+                : Localization.productText(String.join(" | ", selectedSuppliers)));
         for (String supplierName : supplierNames) {
             CheckMenuItem item = new CheckMenuItem(Localization.productText(supplierName));
             item.setSelected(selectedSuppliers.contains(supplierName));
@@ -4844,26 +4920,44 @@ public class PageRenderer {
         }
         updateSupplierLabel.run();
 
-        ComboBox<String> prescription = new ComboBox<>(FXCollections.observableArrayList(
-                Localization.text("Có"), Localization.text("Không")));
-        prescription.setMaxWidth(Double.MAX_VALUE);
-        prescription.getSelectionModel().select(
-                "YES".equalsIgnoreCase(productValue(oldValues, 6))
-                        || "TRUE".equalsIgnoreCase(productValue(oldValues, 6)) ? 0 : 1);
-        ComboBox<String> status = new ComboBox<>(FXCollections.observableArrayList(
-                Localization.text("Đang hoạt động"), Localization.text("Ngừng hoạt động")));
-        status.setMaxWidth(Double.MAX_VALUE);
-        status.getSelectionModel().select(
-                "INACTIVE".equalsIgnoreCase(productValue(oldValues, 7)) ? 1 : 0);
+        ToggleGroup prescriptionOptionsGroup = new ToggleGroup();
+        RadioButton prescriptionRequired = new RadioButton(Localization.text("Kê đơn"));
+        RadioButton nonPrescription = new RadioButton(Localization.text("Không kê đơn"));
+        prescriptionRequired.setToggleGroup(prescriptionOptionsGroup);
+        nonPrescription.setToggleGroup(prescriptionOptionsGroup);
+        String oldPrescription = productValue(oldValues, 6);
+        prescriptionRequired.setSelected("YES".equalsIgnoreCase(oldPrescription)
+                || "TRUE".equalsIgnoreCase(oldPrescription)
+                || "Có".equalsIgnoreCase(oldPrescription));
+        if (!prescriptionRequired.isSelected()) {
+            nonPrescription.setSelected(true);
+        }
+        ToggleGroup statusOptionsGroup = new ToggleGroup();
+        RadioButton active = new RadioButton(Localization.text("Đang hoạt động"));
+        RadioButton inactive = new RadioButton(Localization.text("Ngừng hoạt động"));
+        active.setToggleGroup(statusOptionsGroup);
+        inactive.setToggleGroup(statusOptionsGroup);
+        String oldStatus = productValue(oldValues, 7);
+        boolean isProductActive = !"INACTIVE".equalsIgnoreCase(oldStatus)
+                && !"Ngừng hoạt động".equalsIgnoreCase(oldStatus);
+        (isProductActive ? active : inactive).setSelected(true);
+        HBox prescriptionOptions = new HBox(12, prescriptionRequired, nonPrescription);
+        prescriptionOptions.setAlignment(Pos.CENTER_LEFT);
+        HBox statusOptions = new HBox(12, active, inactive);
+        statusOptions.setAlignment(Pos.CENTER_LEFT);
 
         GridPane fields = new GridPane();
         fields.setHgap(16);
         fields.setVgap(12);
         fields.setPadding(new Insets(12, 0, 8, 0));
-        Node[] inputs = {code, name, category, dosageForm, unit, price, prescription, status, suppliers, minimumAge};
+        Node[] inputs = {
+                code, name, category, dosageForm, unit, price, prescriptionOptions, statusOptions, suppliers, minimumAge
+        };
         for (int index = 0; index < inputs.length; index++) {
-            Label label = new Label(Localization.text(module.formFields().get(index)));
-            label.getStyleClass().add("field-label");
+            String labelText = Localization.text(module.formFields().get(index));
+            Node label = List.of(1, 2, 4, 5, 8).contains(index)
+                    ? requiredFieldLabel(labelText, inputs[index])
+                    : catalogFieldLabel(labelText, inputs[index]);
             fields.add(label, 0, index);
             fields.add(inputs[index], 1, index);
             GridPane.setHgrow(inputs[index], Priority.ALWAYS);
@@ -4886,7 +4980,7 @@ public class PageRenderer {
         formScroll.setFitToWidth(true);
         formScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         formScroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
-        formScroll.setPrefViewportHeight(470);
+        formScroll.setPrefViewportHeight(520);
         formScroll.setMinHeight(0);
         dialog.getDialogPane().setContent(formScroll);
         dialog.getDialogPane().setPrefWidth(680);
@@ -4896,8 +4990,8 @@ public class PageRenderer {
         okButton.addEventFilter(ActionEvent.ACTION, event -> {
             try {
                 List<String> values = productFormValues(
-                        code, name, category, dosageForm, unit, price, prescription, status,
-                        selectedSuppliers, minimumAge);
+                        code, name, category, dosageForm, unit, price, prescriptionRequired, active,
+                        selectedSuppliers, minimumAge, oldValues);
                 String validationError = validateProductForm(module, existingRow, values);
                 if (validationError != null) {
                     validationMessage.setText(Localization.text(validationError));
@@ -4920,48 +5014,65 @@ public class PageRenderer {
         return dialog.showAndWait()
                 .filter(ButtonType.OK::equals)
                 .map(ignored -> productFormValues(
-                        code, name, category, dosageForm, unit, price, prescription, status,
-                        selectedSuppliers, minimumAge));
+                        code, name, category, dosageForm, unit, price, prescriptionRequired, active,
+                        selectedSuppliers, minimumAge, oldValues));
     }
 
     private List<String> productFormValues(
             TextField code,
             TextField name,
             ComboBox<String> category,
-            TextField dosageForm,
-            TextField unit,
+            ComboBox<String> dosageForm,
+            ComboBox<String> unit,
             TextField price,
-            ComboBox<String> prescription,
-            ComboBox<String> status,
+            RadioButton prescriptionRequired,
+            RadioButton active,
             List<String> selectedSuppliers,
-            TextField minimumAge) {
+            Spinner<Integer> minimumAge,
+            List<String> oldValues) {
+        BigDecimal priceUsd = RelationalFeatureModuleDAO.parseUnitPrice(price.getText());
+        BigDecimal priceVnd = exchangeRateService.convertUsdToVnd(priceUsd)
+                .setScale(2, java.math.RoundingMode.HALF_UP);
+        RelationalFeatureModuleDAO.parseUnitPrice(priceVnd.toPlainString());
         return List.of(
                 code.getText().trim(),
                 name.getText().trim(),
                 category.getValue() == null ? "" : category.getValue(),
-                dosageForm.getText().trim(),
-                unit.getText().trim(),
-                price.getText().trim(),
-                prescription.getSelectionModel().getSelectedIndex() == 0 ? "Yes" : "No",
-                status.getSelectionModel().getSelectedIndex() == 0 ? "ACTIVE" : "INACTIVE",
-                String.join(", ", selectedSuppliers),
-                minimumAge.getText().trim());
+                productChoiceValue(dosageForm),
+                productChoiceValue(unit),
+                priceVnd.toPlainString(),
+                prescriptionRequired.isSelected() ? "Yes" : "No",
+                active.isSelected() ? "ACTIVE" : "INACTIVE",
+                String.join(" | ", selectedSuppliers),
+                minimumAge.getValue().toString(),
+                productValue(oldValues, 10),
+                "");
     }
 
     private String validateProductForm(
             ModuleDefinition module, ModuleRow existingRow, List<String> values) {
         if (values.get(0).isBlank() || values.get(1).isBlank()
                 || values.get(2).isBlank() || values.get(4).isBlank()) {
-            return "Mã sản phẩm, tên sản phẩm, danh mục và đơn vị tính là bắt buộc.";
+            return "Tên sản phẩm, danh mục và đơn vị tính là bắt buộc.";
+        }
+        if (!values.get(0).matches("SP\\d{4}")) {
+            return Localization.text("Mã sản phẩm phải có định dạng SP + 4 chữ số (ví dụ SP0001).");
         }
         if (values.get(0).length() > 30 || values.get(1).length() > 180
                 || values.get(3).length() > 80 || values.get(4).length() > 30) {
             return "Mã, tên, dạng bào chế hoặc đơn vị sản phẩm vượt quá độ dài cho phép.";
         }
+        if (values.get(8).isBlank()) {
+            return "Mỗi sản phẩm phải có ít nhất một nhà cung cấp.";
+        }
+        BigDecimal sellingPrice;
         try {
-            RelationalFeatureModuleDAO.parseUnitPrice(values.get(5));
+            sellingPrice = RelationalFeatureModuleDAO.parseUnitPrice(values.get(5));
         } catch (IllegalArgumentException exception) {
             return exception.getMessage();
+        }
+        if (sellingPrice.signum() <= 0) {
+            return "Giá bán là bắt buộc và phải lớn hơn 0.";
         }
         try {
             int minimumAge = values.get(9).isBlank() ? 0 : Integer.parseInt(values.get(9));
@@ -4971,7 +5082,6 @@ public class PageRenderer {
         } catch (NumberFormatException exception) {
             return "Tuổi tối thiểu phải là số nguyên từ 0 đến 120.";
         }
-
         UUID existingId = existingRow == null ? null : existingRow.id();
         boolean duplicateCode = featureServices.forModule(module).findAll(module).stream()
                 .anyMatch(row -> !row.id().equals(existingId)
@@ -4985,6 +5095,136 @@ public class PageRenderer {
         field.getStyleClass().add("text-input");
         field.setPromptText(Localization.text(module.formFields().get(index)));
         return field;
+    }
+
+    private static boolean isRequiredCatalogField(String moduleId, int index) {
+        return "UC-07".equals(moduleId) && index == 0
+                || "UC-09".equals(moduleId) && index == 1;
+    }
+
+    private static Label catalogFieldLabel(String labelText, Node input) {
+        Label label = new Label(labelText);
+        label.getStyleClass().add("field-label");
+        label.setLabelFor(input);
+        return label;
+    }
+
+    private static Node requiredFieldLabel(String labelText, Node input) {
+        Label label = catalogFieldLabel(labelText, input);
+        Label marker = new Label("*");
+        marker.getStyleClass().add("required-marker");
+        marker.setTextFill(javafx.scene.paint.Color.web("#B91C1C"));
+        return new HBox(3, label, marker);
+    }
+
+    private static Node supplierContactRequirementHint() {
+        Label marker = new Label("*");
+        marker.getStyleClass().add("required-marker");
+        marker.setTextFill(javafx.scene.paint.Color.web("#B91C1C"));
+        Label hint = new Label(Localization.text("Nhà cung cấp cần có ít nhất số điện thoại hoặc email."));
+        hint.getStyleClass().add("helper-text");
+        return new HBox(4, marker, hint);
+    }
+
+    private ComboBox<String> productChoiceField(
+            List<String> options, String initialValue, String prompt) {
+        ComboBox<String> field = new ComboBox<>(FXCollections.observableArrayList(options));
+        field.setEditable(true);
+        field.setMaxWidth(Double.MAX_VALUE);
+        field.setPromptText(Localization.text(prompt));
+        field.setConverter(new StringConverter<>() {
+            @Override
+            public String toString(String value) {
+                return value == null ? "" : Localization.productText(value);
+            }
+
+            @Override
+            public String fromString(String value) {
+                return options.stream()
+                        .filter(option -> option.equalsIgnoreCase(value)
+                                || Localization.productText(option).equalsIgnoreCase(value))
+                        .findFirst()
+                        .orElse(value);
+            }
+        });
+        String selection = options.stream()
+                .filter(option -> option.equalsIgnoreCase(initialValue)
+                        || Localization.productText(option).equalsIgnoreCase(initialValue))
+                .findFirst()
+                .orElse(initialValue);
+        field.setValue(selection);
+        field.getEditor().setText(Localization.productText(selection));
+        return field;
+    }
+
+    private String productChoiceValue(ComboBox<String> field) {
+        String value = field.getEditor().getText().trim();
+        return field.getItems().stream()
+                .filter(option -> option.equalsIgnoreCase(value)
+                        || Localization.productText(option).equalsIgnoreCase(value))
+                .findFirst()
+                .orElse(value);
+    }
+
+    private void restrictUsdAmountInput(TextField field) {
+        field.setTextFormatter(new TextFormatter<String>(change ->
+                USD_AMOUNT_INPUT.matcher(change.getControlNewText()).matches() ? change : null));
+    }
+
+    private void restrictSupplierPhoneInput(TextField field) {
+        field.setTextFormatter(new TextFormatter<String>(change ->
+                isValidSupplierPhoneInput(change.getControlNewText()) ? change : null));
+    }
+
+    static int parseProductMinimumAge(String value) {
+        if (value == null || value.isBlank()) {
+            return 0;
+        }
+        try {
+            int age = Integer.parseInt(value.trim());
+            if (age < 0 || age > 120) {
+                throw new IllegalArgumentException("Tuổi tối thiểu phải là số nguyên từ 0 đến 120.");
+            }
+            return age;
+        } catch (NumberFormatException exception) {
+            throw new IllegalArgumentException("Tuổi tối thiểu phải là số nguyên từ 0 đến 120.", exception);
+        }
+    }
+
+    static boolean isValidProductAgeInput(String value) {
+        return value != null && (value.isEmpty()
+                || value.matches("\\d{1,3}") && Integer.parseInt(value) <= 120);
+    }
+
+    static boolean isValidSupplierPhoneInput(String value) {
+        return value != null && (value.isEmpty() || value.equals("+")
+                || value.matches("\\+?[0-9][0-9 ()-]{0,18}"));
+    }
+
+    static String nextCatalogCode(String prefix, List<ModuleRow> rows, int codeIndex) {
+        Pattern pattern = Pattern.compile("^" + Pattern.quote(prefix) + "(\\d+)$");
+        long highest = 0;
+        for (ModuleRow row : rows) {
+            if (row.values().size() <= codeIndex) {
+                continue;
+            }
+            Matcher matcher = pattern.matcher(row.values().get(codeIndex).trim());
+            if (matcher.matches()) {
+                try {
+                    highest = Math.max(highest, Long.parseLong(matcher.group(1)));
+                } catch (NumberFormatException exception) {
+                    throw new IllegalStateException("The " + prefix + " code sequence is out of range.", exception);
+                }
+            }
+        }
+        if (highest >= 9999) {
+            throw new IllegalStateException("No four-digit " + prefix + " codes remain.");
+        }
+        return prefix + String.format(Locale.ROOT, "%04d", highest + 1);
+    }
+
+    static boolean isValidUsdAmountInput(String value) {
+        return value != null && USD_AMOUNT_INPUT.matcher(value).matches();
     }
 
     private String productValue(List<String> values, int index) {
@@ -6971,6 +7211,10 @@ public class PageRenderer {
         formatter.setMaximumFractionDigits(2);
         formatter.setMinimumFractionDigits(amount.stripTrailingZeros().scale() > 0 ? 2 : 0);
         return formatter.format(amount) + " ₫";
+    }
+
+    private String formatProductMoney(BigDecimal amountVnd) {
+        return new SalesMoney(true, exchangeRateService.snapshot().usdToVnd()).format(amountVnd, 2);
     }
 
     private String customerPickerText(ModuleRow customer) {

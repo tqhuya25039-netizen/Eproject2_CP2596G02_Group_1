@@ -144,37 +144,104 @@ class PageRendererTest {
     }
 
     @Test
-    void productTableAndFormIncludeMinimumAge() {
+    void productDefinitionRetainsItsDataFields() {
         ModuleDefinition products = ModuleCatalog.MODULES.stream()
                 .filter(module -> module.id().equals("UC-08"))
                 .findFirst()
                 .orElseThrow();
 
-        assertEquals(10, products.columns().size());
+        assertEquals(12, products.columns().size());
+        assertEquals("Giá bán (USD)", products.columns().get(5));
         assertEquals("Tuổi tối thiểu", products.columns().get(9));
+        assertEquals("Hoạt chất (phân tách bằng ;)", products.columns().get(10));
+        assertEquals("Giá nhập từng NCC (USD)", products.columns().get(11));
         assertEquals(products.columns(), products.formFields());
+    }
+
+    @Test
+    void productPriceEntryAcceptsOnlyDigitsAndTwoDecimalPlaces() {
+        assertTrue(PageRenderer.isValidUsdAmountInput(""));
+        assertTrue(PageRenderer.isValidUsdAmountInput("250"));
+        assertTrue(PageRenderer.isValidUsdAmountInput("1.25"));
+        assertFalse(PageRenderer.isValidUsdAmountInput("12usd"));
+        assertFalse(PageRenderer.isValidUsdAmountInput("1.234"));
+        assertFalse(PageRenderer.isValidUsdAmountInput("1,000"));
+        assertFalse(PageRenderer.isValidUsdAmountInput(".25"));
+        assertFalse(PageRenderer.isValidUsdAmountInput("-1"));
+    }
+
+    @Test
+    void productMinimumAgeAcceptsOnlyValuesFromZeroToOneHundredTwenty() {
+        assertEquals(0, PageRenderer.parseProductMinimumAge(""));
+        assertEquals(0, PageRenderer.parseProductMinimumAge("0"));
+        assertEquals(120, PageRenderer.parseProductMinimumAge("120"));
+        assertThrows(IllegalArgumentException.class, () -> PageRenderer.parseProductMinimumAge("abc"));
+        assertThrows(IllegalArgumentException.class, () -> PageRenderer.parseProductMinimumAge("-1"));
+        assertThrows(IllegalArgumentException.class, () -> PageRenderer.parseProductMinimumAge("121"));
+        assertTrue(PageRenderer.isValidProductAgeInput(""));
+        assertTrue(PageRenderer.isValidProductAgeInput("120"));
+        assertFalse(PageRenderer.isValidProductAgeInput("121"));
+        assertFalse(PageRenderer.isValidProductAgeInput("-1"));
+        assertFalse(PageRenderer.isValidProductAgeInput("abc"));
+    }
+
+    @Test
+    void supplierPhoneInputAllowsPhoneFormattingButRejectsLetters() {
+        assertTrue(PageRenderer.isValidSupplierPhoneInput(""));
+        assertTrue(PageRenderer.isValidSupplierPhoneInput("+1 (202) 555-0144"));
+        assertTrue(PageRenderer.isValidSupplierPhoneInput("012-345-6789"));
+        assertFalse(PageRenderer.isValidSupplierPhoneInput("01234abc"));
+        assertFalse(PageRenderer.isValidSupplierPhoneInput("++12025550144"));
+        assertFalse(PageRenderer.isValidSupplierPhoneInput("-1234567"));
+    }
+
+    @Test
+    void catalogCodesIncrementTheLargestNumericSuffix() {
+        List<ModuleRow> products = List.of(
+                new ModuleRow(UUID.randomUUID(), List.of("SP0008")),
+                new ModuleRow(UUID.randomUUID(), List.of("SP0012")),
+                new ModuleRow(UUID.randomUUID(), List.of("SP-99")));
+        List<ModuleRow> suppliers = List.of(
+                new ModuleRow(UUID.randomUUID(), List.of("NCC001")),
+                new ModuleRow(UUID.randomUUID(), List.of("NCC1103")));
+
+        assertEquals("SP0013", PageRenderer.nextCatalogCode("SP", products, 0));
+        assertEquals("NCC1104", PageRenderer.nextCatalogCode("NCC", suppliers, 0));
     }
 
     @Test
     void productFiltersMatchFieldsAndInclusivePriceRange() {
         ModuleRow product = new ModuleRow(UUID.randomUUID(),
                 List.of("SP0001", "Paracetamol 500mg", "Thuốc giảm đau", "Viên nén", "Vỉ",
-                        "15000.00", "No", "ACTIVE", "Dược phẩm Hậu Giang", "0"));
-        List<String> columnQueries = List.of("", "para", "", "", "", "", "", "", "HẬU", "");
+                        "15000.00", "No", "ACTIVE", "Dược phẩm Hậu Giang", "0", "hidden ingredient", "NCC001=8000"));
+        List<String> columnQueries = List.of("", "para", "", "", "", "", "", "", "HẬU", "", "", "");
 
         assertTrue(PageRenderer.matchesProductFilters(
                 product, "", columnQueries, new BigDecimal("15000"), new BigDecimal("15000")));
         assertFalse(PageRenderer.matchesProductFilters(
                 product, "", columnQueries, new BigDecimal("15000.01"), null));
         assertFalse(PageRenderer.matchesProductFilters(
-                product, "", List.of("", "para", "", "", "", "", "", "INACTIVE", "", ""),
+                product, "", List.of("", "para", "", "", "", "", "", "INACTIVE", "", "", "", ""),
                 null, null));
         assertTrue(PageRenderer.matchesProductFilters(
-                product, "", List.of("", "", "", "", "", "", "No", "", "", ""), null, null));
+                product, "", List.of("", "", "", "", "", "", "No", "", "", "", "", ""), null, null));
         assertFalse(PageRenderer.matchesProductFilters(
-                product, "", List.of("", "", "", "", "", "", "Yes", "", "", ""), null, null));
+                product, "", List.of("", "", "", "", "", "", "Yes", "", "", "", "", ""), null, null));
+        assertTrue(PageRenderer.matchesProductFilters(
+                product, "THUOC GIAM DAU", List.of("", "", "", "", "", "", "", "", "", "", "", ""),
+                null, null));
+        assertFalse(PageRenderer.matchesProductFilters(
+                product, "hidden ingredient", List.of("", "", "", "", "", "", "", "", "", "", "", ""),
+                null, null));
+        assertFalse(PageRenderer.matchesProductFilters(
+                product, "NCC001=8000", List.of("", "", "", "", "", "", "", "", "", "", "", ""),
+                null, null));
+        assertTrue(PageRenderer.matchesProductFilters(
+                product, "", List.of("", "", "THUỐC GIẢM ĐAU", "", "", "", "", "", "", "", "", ""),
+                null, null));
         assertEquals(new BigDecimal("15000"), PageRenderer.parseProductPriceBound("15.000"));
         assertEquals(new BigDecimal("20000"), PageRenderer.parseProductPriceBound("20,000"));
+        assertNull(PageRenderer.parseProductPriceBound("-1"));
     }
 
     @Test

@@ -174,19 +174,19 @@ INSERT INTO suppliers (supplier_id, supplier_code, supplier_name, phone, email, 
     (1103, 'NCC1103', 'Kho phân phối Hòa Bình', '02923881103', NULL, NULL, 0);
 
 INSERT INTO products
-    (product_id, category_id, product_code, barcode, product_name, dosage_form, unit_name,
+    (product_id, category_id, product_code, product_name, dosage_form, unit_name,
      requires_prescription, is_active)
 VALUES
-    (1, 1, 'SP0001', '8930000000001', 'Paracetamol 500 mg', 'Vien nen', 'vi', 0, 1),
-    (2, 2, 'SP0002', '8930000000002', 'Vitamin C 500 mg', 'Vien nen', 'hop', 0, 1),
-    (1001, 1001, 'SP1001', '8938500010011', 'Amoxicillin 500 mg', 'Vien nang', 'hop', 1, 1),
-    (1002, 1001, 'SP1002', '8938500010028', 'Cetirizine 10 mg', 'Vien nen', 'hop', 0, 1),
-    (1003, 2, 'SP1003', '8938500010035', 'Omega-3 Fish Oil', 'Vien nang mem', 'hop', 0, 1),
-    (1004, 1002, 'SP1004', '8938500010042', 'Siro ho Prospan', 'Dung dich', 'chai', 0, 1),
-    (1005, 1003, 'SP1005', '8938500010059', 'Gel rua tay kho', 'Gel', 'chai', 0, 1),
-    (1006, 1004, 'SP1006', '8938500010066', 'May do huyet ap bap tay', 'Thiet bi y te', 'bo', 0, 1),
-    (1007, 1005, 'SP1007', '8938500010073', 'Khau trang tre em', 'Van may', 'hop', 0, 1),
-    (1008, 1002, 'SP1008', '8938500010080', 'Dung dich suc mieng Chlorhexidine', 'Dung dich', 'chai', 0, 1);
+    (1, 1, 'SP0001', 'Paracetamol 500 mg', 'Vien nen', 'vi', 0, 1),
+    (2, 2, 'SP0002', 'Vitamin C 500 mg', 'Vien nen', 'hop', 0, 1),
+    (1001, 1001, 'SP1001', 'Amoxicillin 500 mg', 'Vien nang', 'hop', 1, 1),
+    (1002, 1001, 'SP1002', 'Cetirizine 10 mg', 'Vien nen', 'hop', 0, 1),
+    (1003, 2, 'SP1003', 'Omega-3 Fish Oil', 'Vien nang mem', 'hop', 0, 1),
+    (1004, 1002, 'SP1004', 'Siro ho Prospan', 'Dung dich', 'chai', 0, 1),
+    (1005, 1003, 'SP1005', 'Gel rua tay kho', 'Gel', 'chai', 0, 1),
+    (1006, 1004, 'SP1006', 'May do huyet ap bap tay', 'Thiet bi y te', 'bo', 0, 1),
+    (1007, 1005, 'SP1007', 'Khau trang tre em', 'Van may', 'hop', 0, 1),
+    (1008, 1002, 'SP1008', 'Dung dich suc mieng Chlorhexidine', 'Dung dich', 'chai', 0, 1);
 
 UPDATE products
 SET unit_price = CASE product_id
@@ -210,15 +210,15 @@ SET unit_price = CASE product_id
 WHERE product_id BETWEEN 1 AND 1008;
 
 INSERT INTO products
-    (product_id, category_id, product_code, barcode, product_name, dosage_form, unit_price,
+    (product_id, category_id, product_code, product_name, dosage_form, unit_price,
      unit_name, requires_prescription, minimum_age_years, selling_price, is_active, created_at)
 VALUES
-    (1101, 1, 'SP1101', NULL, 'Nước muối sinh lý mẫu', 'Dung dịch', 19000.00, 'chai', 0, 0, 28000.00, 1, '2026-08-10 09:00:00'),
-    (1102, 1001, 'SP1102', '8938500011107', 'Thuốc kê đơn mẫu A', 'Viên nén', 56000.00, 'hộp', 1, 18, 82000.00, 1, '2026-09-05 09:00:00'),
-    (1103, 1101, 'SP1103', '8938500011114', 'Gạc vô trùng mẫu', NULL, 7000.00, 'gói', 0, 0, 12000.00, 1, '2026-09-29 09:00:00'),
-    (1104, 2, 'SP1104', '8938500011121', 'Kẹo dẻo vitamin mẫu', 'Kẹo dẻo', 64000.00, 'hộp', 0, 6, 95000.00, 1, '2026-10-02 09:00:00'),
-    (1105, 1003, 'SP1105', '8938500011138', 'Kem dưỡng không mùi mẫu', 'Kem', 49000.00, 'tuýp', 0, 0, NULL, 1, '2026-10-14 09:00:00'),
-    (1106, 1102, 'SP1106', NULL, 'Bộ sơ cứu mùa du lịch', NULL, 85000.00, 'bộ', 0, 0, 129000.00, 0, '2026-08-21 09:00:00');
+    (1101, 1, 'SP1101', 'Nước muối sinh lý mẫu', 'Dung dịch', 19000.00, 'chai', 0, 0, 28000.00, 1, '2026-08-10 09:00:00'),
+    (1102, 1001, 'SP1102', 'Thuốc kê đơn mẫu A', 'Viên nén', 56000.00, 'hộp', 1, 18, 82000.00, 1, '2026-09-05 09:00:00'),
+    (1103, 1101, 'SP1103', 'Gạc vô trùng mẫu', NULL, 7000.00, 'gói', 0, 0, 12000.00, 1, '2026-09-29 09:00:00'),
+    (1104, 2, 'SP1104', 'Kẹo dẻo vitamin mẫu', 'Kẹo dẻo', 64000.00, 'hộp', 0, 6, 95000.00, 1, '2026-10-02 09:00:00'),
+    (1105, 1003, 'SP1105', 'Kem dưỡng không mùi mẫu', 'Kem', 49000.00, 'tuýp', 0, 0, NULL, 1, '2026-10-14 09:00:00'),
+    (1106, 1102, 'SP1106', 'Bộ sơ cứu mùa du lịch', NULL, 85000.00, 'bộ', 0, 0, 129000.00, 0, '2026-08-21 09:00:00');
 
 INSERT INTO supplier_products (supplier_id, product_id, supplier_sku, purchase_price, lead_time_days) VALUES
     (1, 1, 'MT-PARA-500', 1000.00, 2),

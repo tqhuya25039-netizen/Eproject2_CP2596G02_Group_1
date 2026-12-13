@@ -119,12 +119,14 @@ class FeatureServicesTest {
 
         ModuleRow created = products.create(productsModule,
                 List.of("TEST01", "Test Product", "Test Category", "Tablet", "Box",
-                        "12000", "No", "ACTIVE", "Test Supplier", "0"));
+                        "12000", "No", "ACTIVE", "Test Supplier", "0", "Paracetamol; Caffeine",
+                        "NCC001=5000"));
         assertEquals(originalSize + 1, products.findAll(productsModule).size());
 
         products.update(productsModule, created.id(),
                 List.of("TEST01", "Updated Product", "Test Category", "Tablet", "Box",
-                        "12000", "No", "ACTIVE", "Test Supplier", "0"));
+                        "12000", "No", "ACTIVE", "Test Supplier", "0", "Paracetamol",
+                        "NCC001=5000"));
         assertTrue(products.findAll(productsModule).stream()
                 .anyMatch(row -> row.id().equals(created.id())
                         && row.values().get(1).equals("Updated Product")));
@@ -165,7 +167,8 @@ class FeatureServicesTest {
 
         ModuleRow created = products.create(productsModule,
                 List.of("TEST02", "Test Product", "Test Category", "Tablet", "Box",
-                        "12000", "No", "ACTIVE", "Test Supplier A, Test Supplier B", "0"));
+                        "12000", "No", "ACTIVE", "Test Supplier A, Test Supplier B", "0", "Test ingredient",
+                        "NCC001=5000;NCC002=6000"));
         SuppliersService suppliers = (SuppliersService) services.forModule(supplierReport);
         List<ModuleRow> supplierRows = suppliers.findCoverage(
                 supplierReport, java.time.LocalDate.of(2026, 1, 15),

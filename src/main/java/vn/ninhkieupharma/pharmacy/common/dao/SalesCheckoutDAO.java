@@ -98,7 +98,7 @@ public final class SalesCheckoutDAO {
 
     public List<SaleProduct> findSaleProducts() {
         String sql = """
-                SELECT p.product_id, p.product_code, p.product_name, p.unit_name, p.barcode,
+                SELECT p.product_id, p.product_code, p.product_name, p.unit_name,
                        p.requires_prescription, p.selling_price,
                        COALESCE(SUM(CASE WHEN wl.location_id IS NOT NULL THEN b.quantity_on_hand ELSE 0 END), 0)
                            AS stock_on_hand,
@@ -109,7 +109,7 @@ public final class SalesCheckoutDAO {
                 LEFT JOIN inventory_batches b ON b.product_id = p.product_id AND b.expiry_date >= ?
                 LEFT JOIN warehouse_locations wl ON wl.location_id = b.location_id AND wl.is_active = 1
                 WHERE p.is_active = 1
-                GROUP BY p.product_id, p.product_code, p.product_name, p.unit_name, p.barcode,
+                GROUP BY p.product_id, p.product_code, p.product_name, p.unit_name,
                          p.requires_prescription, p.selling_price
                 ORDER BY p.product_name, p.product_id
                 """;
@@ -131,8 +131,7 @@ public final class SalesCheckoutDAO {
                             resultSet.getBoolean("requires_prescription"),
                             resultSet.getBigDecimal("selling_price"),
                             resultSet.getBigDecimal("stock_on_hand"),
-                            ingredients,
-                            resultSet.getString("barcode")));
+                            ingredients));
                 }
                 return List.copyOf(products);
             }

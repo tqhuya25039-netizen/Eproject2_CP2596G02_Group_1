@@ -82,8 +82,8 @@ class LocalizationTest {
             assertEquals("Cannot delete this category because products or other records still reference it.",
                     Localization.text("Không thể xóa danh mục vì còn sản phẩm hoặc dữ liệu khác đang tham chiếu."));
             assertEquals("Selling price cannot be negative.", Localization.text("Giá bán không được âm."));
-            assertEquals("Enter a valid selling price (e.g., 25000).",
-                    Localization.text("Giá bán phải là số hợp lệ (ví dụ: 25000)."));
+            assertEquals("Enter a valid selling price (e.g., 25.00 USD).",
+                    Localization.text("Giá bán phải là số hợp lệ (ví dụ: 25.00 USD)."));
             assertEquals("Selling price exceeds the allowed limit.",
                     Localization.text("Giá bán vượt quá giới hạn cho phép."));
             assertEquals("Minimum age must be a whole number from 0 to 120.",

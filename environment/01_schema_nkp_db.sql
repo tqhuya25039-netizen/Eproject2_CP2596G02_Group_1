@@ -127,6 +127,7 @@ CREATE TABLE product_categories (
     is_active TINYINT(1) NOT NULL DEFAULT 1,
     PRIMARY KEY (category_id),
     UNIQUE KEY uq_categories_name (category_name),
+    CONSTRAINT chk_categories_name CHECK (CHAR_LENGTH(TRIM(category_name)) > 0),
     CONSTRAINT chk_categories_is_active CHECK (is_active IN (0, 1))
 ) ENGINE=InnoDB;
 
@@ -140,6 +141,9 @@ CREATE TABLE suppliers (
     is_active TINYINT(1) NOT NULL DEFAULT 1,
     PRIMARY KEY (supplier_id),
     UNIQUE KEY uq_suppliers_code (supplier_code),
+    CONSTRAINT chk_suppliers_required_fields CHECK (
+        CHAR_LENGTH(TRIM(supplier_code)) > 0 AND CHAR_LENGTH(TRIM(supplier_name)) > 0
+    ),
     CONSTRAINT chk_suppliers_is_active CHECK (is_active IN (0, 1))
 ) ENGINE=InnoDB;
 
@@ -147,7 +151,6 @@ CREATE TABLE products (
     product_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
     category_id BIGINT UNSIGNED NOT NULL,
     product_code VARCHAR(30) NOT NULL,
-    barcode VARCHAR(50) NULL,
     product_name VARCHAR(180) NOT NULL,
     dosage_form VARCHAR(80) NULL,
     unit_price DECIMAL(12, 2) NOT NULL DEFAULT 0.00,
@@ -159,12 +162,16 @@ CREATE TABLE products (
     created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (product_id),
     UNIQUE KEY uq_products_code (product_code),
-    UNIQUE KEY uq_products_barcode (barcode),
     KEY ix_products_category (category_id),
     CONSTRAINT fk_products_category
         FOREIGN KEY (category_id) REFERENCES product_categories (category_id),
     CONSTRAINT chk_products_prescription CHECK (requires_prescription IN (0, 1)),
     CONSTRAINT chk_products_minimum_age CHECK (minimum_age_years <= 120),
+    CONSTRAINT chk_products_required_fields CHECK (
+        CHAR_LENGTH(TRIM(product_code)) > 0
+        AND CHAR_LENGTH(TRIM(product_name)) > 0
+        AND CHAR_LENGTH(TRIM(unit_name)) > 0
+    ),
     CONSTRAINT chk_products_unit_price CHECK (unit_price >= 0),
     CONSTRAINT chk_products_selling_price CHECK (selling_price IS NULL OR selling_price >= 0),
     CONSTRAINT chk_products_is_active CHECK (is_active IN (0, 1))
@@ -175,7 +182,8 @@ CREATE TABLE product_ingredients (
     ingredient_name VARCHAR(120) NOT NULL,
     PRIMARY KEY (product_id, ingredient_name),
     CONSTRAINT fk_product_ingredients_product
-        FOREIGN KEY (product_id) REFERENCES products (product_id) ON DELETE CASCADE
+        FOREIGN KEY (product_id) REFERENCES products (product_id) ON DELETE CASCADE,
+    CONSTRAINT chk_product_ingredients_name CHECK (CHAR_LENGTH(TRIM(ingredient_name)) > 0)
 ) ENGINE=InnoDB;
 
 CREATE TABLE supplier_products (
@@ -185,6 +193,7 @@ CREATE TABLE supplier_products (
     purchase_price DECIMAL(12, 2) NOT NULL,
     lead_time_days SMALLINT UNSIGNED NOT NULL DEFAULT 0,
     PRIMARY KEY (supplier_id, product_id),
+    KEY ix_supplier_products_product (product_id),
     CONSTRAINT fk_supplier_products_supplier
         FOREIGN KEY (supplier_id) REFERENCES suppliers (supplier_id),
     CONSTRAINT fk_supplier_products_product

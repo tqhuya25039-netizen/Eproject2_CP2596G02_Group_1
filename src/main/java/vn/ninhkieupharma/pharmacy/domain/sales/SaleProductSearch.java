@@ -57,37 +57,34 @@ public final class SaleProductSearch {
         for (String ingredient : product.ingredients()) {
             searchableWords.addAll(words(normalize(ingredient)));
         }
-        return new Entry(product, normalize(product.barcode()).replace(" ", ""), code.replace(" ", ""),
-                name, nameWords, List.copyOf(searchableWords));
+        return new Entry(product, code.replace(" ", ""), name, nameWords, List.copyOf(searchableWords));
     }
 
-    private static int rank(Entry entry, String phrase, String rawIdentifier, String identifier, List<String> terms) {
-        if (entry.barcode().equals(identifier)) {
-            return entry.product().barcode().equalsIgnoreCase(rawIdentifier) ? 0 : 1;
-        }
+    private static int rank(
+            Entry entry, String phrase, String rawIdentifier, String identifier, List<String> terms) {
         if (entry.code().equals(identifier)) {
-            return entry.product().code().equalsIgnoreCase(rawIdentifier) ? 2 : 3;
+            return entry.product().code().equalsIgnoreCase(rawIdentifier) ? 0 : 1;
         }
         if (entry.name().equals(phrase)) {
-            return 4;
+            return 2;
         }
         boolean nameStartsWithTerms = matches(terms, entry.nameWords(), true);
         if (nameStartsWithTerms && entry.name().startsWith(phrase)) {
-            return 5;
+            return 3;
         }
-        if (entry.code().startsWith(identifier) || entry.barcode().startsWith(identifier)) {
-            return 6;
+        if (entry.code().startsWith(identifier)) {
+            return 4;
         }
         if (nameStartsWithTerms) {
-            return 7;
+            return 5;
         }
         if (matches(terms, entry.searchableWords(), true)) {
-            return 8;
+            return 6;
         }
         if (matches(terms, entry.nameWords(), false)) {
-            return 9;
+            return 7;
         }
-        return matches(terms, entry.searchableWords(), false) ? 10 : NO_MATCH;
+        return matches(terms, entry.searchableWords(), false) ? 8 : NO_MATCH;
     }
 
     private static boolean matches(List<String> terms, List<String> candidates, boolean prefix) {
@@ -113,7 +110,7 @@ public final class SaleProductSearch {
     }
 
     private record Entry(
-            SaleProduct product, String barcode, String code, String name,
+            SaleProduct product, String code, String name,
             List<String> nameWords, List<String> searchableWords) {
     }
 

@@ -67,6 +67,8 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
     private static final LocalTime PROMOTION_DRAFT_END = LocalTime.of(23, 59, 58);
     private record StocktakeEntry(long batchId, BigDecimal expected, BigDecimal counted, BigDecimal difference) {
     }
+    private record SupplierReference(long id, String code) {
+    }
     private record WeeklyStoreAssignment(
             long employeeId, String employeeName, long shiftId, String shiftName,
             LocalDate workDate, String note) {
@@ -559,12 +561,17 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                            CAST(COALESCE(p.selling_price, 0) AS CHAR),
                            CASE WHEN p.requires_prescription = 1 THEN 'Yes' ELSE 'No' END,
                            CASE WHEN p.is_active = 1 THEN 'ACTIVE' ELSE 'INACTIVE' END,
-                           COALESCE(GROUP_CONCAT(DISTINCT s.supplier_name ORDER BY s.supplier_name SEPARATOR ', '), ''),
-                           p.minimum_age_years
+                           COALESCE(GROUP_CONCAT(DISTINCT s.supplier_name ORDER BY s.supplier_name SEPARATOR ' | '), ''),
+                           p.minimum_age_years,
+                           COALESCE(GROUP_CONCAT(DISTINCT pi.ingredient_name
+                               ORDER BY pi.ingredient_name SEPARATOR '; '), ''),
+                           COALESCE(GROUP_CONCAT(DISTINCT CONCAT(s.supplier_code, '=', sp.purchase_price)
+                               ORDER BY s.supplier_code SEPARATOR ';'), '')
                     FROM products p
                     JOIN product_categories c ON c.category_id = p.category_id
                     LEFT JOIN supplier_products sp ON sp.product_id = p.product_id
                     LEFT JOIN suppliers s ON s.supplier_id = sp.supplier_id
+                    LEFT JOIN product_ingredients pi ON pi.product_id = p.product_id
                     GROUP BY p.product_id, p.product_code, p.product_name, c.category_name,
                              p.dosage_form, p.unit_name, p.selling_price, p.requires_prescription,
                              p.is_active, p.minimum_age_years
@@ -3265,50 +3272,57 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
     }
 
     private ModuleRow createCategory(List<String> values) {
-        requireSize("UC-07", values, 3);
-        if (values.get(0).isBlank()) {
-            throw new IllegalArgumentException("Tên danh mục không được để trống.");
-        }
+        validateCategoryFields(values);
+        boolean active = parseStatus(values.get(2));
         long id = insert("""
                 INSERT INTO product_categories (category_name, description, is_active)
                 VALUES (?, ?, ?)
                 """, statement -> {
             statement.setString(1, values.get(0).trim());
             setNullableString(statement, 2, values.get(1));
-            statement.setBoolean(3, isActive(values.get(2)));
+            statement.setBoolean(3, active);
         });
         return row(id, List.of(values.get(0).trim(), values.get(1).trim(),
-                isActive(values.get(2)) ? "ACTIVE" : "INACTIVE"));
+                active ? "ACTIVE" : "INACTIVE"));
     }
 
     private ModuleRow updateCategory(long id, List<String> values) {
-        requireSize("UC-07", values, 3);
-        if (values.get(0).isBlank()) {
-            throw new IllegalArgumentException("Tên danh mục không được để trống.");
-        }
+        validateCategoryFields(values);
+        boolean active = parseStatus(values.get(2));
         execute("""
                 UPDATE product_categories SET category_name = ?, description = ?, is_active = ?
                 WHERE category_id = ?
                 """, statement -> {
             statement.setString(1, values.get(0).trim());
             setNullableString(statement, 2, values.get(1));
-            statement.setBoolean(3, isActive(values.get(2)));
+            statement.setBoolean(3, active);
             statement.setLong(4, id);
         });
         return row(id, List.of(values.get(0).trim(), values.get(1).trim(),
-                isActive(values.get(2)) ? "ACTIVE" : "INACTIVE"));
+                active ? "ACTIVE" : "INACTIVE"));
     }
+
+    private void validateCategoryFields(List<String> values) {
+        requireSize("UC-07", values, 3);
+        if (values.get(0).isBlank()) {
+            throw new IllegalArgumentException("Tên danh mục không được để trống.");
+        }
+        if (values.get(0).trim().length() > 100 || values.get(1).length() > 255) {
+            throw new IllegalArgumentException("Tên danh mục hoặc mô tả vượt quá độ dài cho phép.");
+        }
+        parseStatus(values.get(2));
+    }
+
     private ModuleRow createProduct(List<String> values) {
         validateProductFields(values);
         java.math.BigDecimal unitPrice = parseUnitPrice(values.get(5));
-        long categoryId = resolveId("SELECT category_id FROM product_categories WHERE category_name = ?",
-                values.get(2).trim());
         long productId = transaction(connection -> {
+            long categoryId = resolveProductCategoryId(connection, values.get(2).trim(), null);
             long id = insert(connection, """
                     INSERT INTO products
-                        (category_id, product_code, barcode, product_name, dosage_form, unit_name,
-                       selling_price, requires_prescription, is_active, minimum_age_years)
-                    VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)
+                        (category_id, product_code, product_name, dosage_form, unit_name,
+                         selling_price, requires_prescription, is_active, minimum_age_years)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, statement -> {
                 statement.setLong(1, categoryId);
                 statement.setString(2, values.get(0).trim());
@@ -3316,22 +3330,23 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                 setNullableString(statement, 4, values.get(3));
                 statement.setString(5, values.get(4).trim());
                 statement.setBigDecimal(6, unitPrice);
-                statement.setBoolean(7, affirmative(values.get(6)));
-                statement.setBoolean(8, isActive(values.get(7)));
+                statement.setBoolean(7, parsePrescription(values.get(6)));
+                statement.setBoolean(8, parseStatus(values.get(7)));
                 statement.setInt(9, parseMinimumAge(values.get(9)));
             });
             synchronizeProductSuppliers(connection, id, values.get(8));
+            validateUniqueProductNamePerSupplier(connection, id);
+            replaceProductIngredients(connection, id, values.get(10));
             return id;
         });
-        return row(productId, values);
+        return row(productId, productRowValues(values));
     }
 
     private ModuleRow updateProduct(long id, List<String> values) {
         validateProductFields(values);
         java.math.BigDecimal unitPrice = parseUnitPrice(values.get(5));
-        long categoryId = resolveId("SELECT category_id FROM product_categories WHERE category_name = ?",
-                values.get(2).trim());
         transaction(connection -> {
+            long categoryId = resolveProductCategoryId(connection, values.get(2).trim(), id);
             execute(connection, """
                     UPDATE products SET category_id = ?, product_code = ?, product_name = ?,
                            dosage_form = ?, unit_name = ?, selling_price = ?, requires_prescription = ?,
@@ -3344,27 +3359,141 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                 setNullableString(statement, 4, values.get(3));
                 statement.setString(5, values.get(4).trim());
                 statement.setBigDecimal(6, unitPrice);
-                statement.setBoolean(7, affirmative(values.get(6)));
-                statement.setBoolean(8, isActive(values.get(7)));
+                statement.setBoolean(7, parsePrescription(values.get(6)));
+                statement.setBoolean(8, parseStatus(values.get(7)));
                 statement.setInt(9, parseMinimumAge(values.get(9)));
                 statement.setLong(10, id);
             });
             synchronizeProductSuppliers(connection, id, values.get(8));
+            validateUniqueProductNamePerSupplier(connection, id);
+            replaceProductIngredients(connection, id, values.get(10));
             return null;
         });
-        return row(id, values);
+        return row(id, productRowValues(values));
     }
 
     private void validateProductFields(List<String> values) {
-        requireSize("UC-08", values, 10);
+        requireSize("UC-08", values, 12);
         if (values.get(0).isBlank() || values.get(1).isBlank() || values.get(2).isBlank() || values.get(4).isBlank()) {
-            throw new IllegalArgumentException("Mã sản phẩm, tên sản phẩm, danh mục và đơn vị tính là bắt buộc.");
+            throw new IllegalArgumentException("Tên sản phẩm, danh mục và đơn vị tính là bắt buộc.");
+        }
+        if (!values.get(0).trim().matches("SP\\d{4}")) {
+            throw new IllegalArgumentException(Localization.text(
+                    "Mã sản phẩm phải có định dạng SP + 4 chữ số (ví dụ SP0001)."));
         }
         requireFieldLength(values.get(0).trim(), 30, "Mã sản phẩm");
         requireFieldLength(values.get(1).trim(), 180, "Tên sản phẩm");
         requireFieldLength(values.get(3), 80, "Dạng bào chế");
         requireFieldLength(values.get(4).trim(), 30, "Đơn vị tính");
+        if (parseUnitPrice(values.get(5)).signum() <= 0) {
+            throw new IllegalArgumentException(Localization.text("Giá bán là bắt buộc và phải lớn hơn 0."));
+        }
+        parsePrescription(values.get(6));
+        parseStatus(values.get(7));
         parseMinimumAge(values.get(9));
+        parseProductIngredients(values.get(10));
+    }
+
+    private List<String> productRowValues(List<String> values) {
+        List<String> rowValues = new ArrayList<>(values.subList(0, 10));
+        rowValues.add(String.join("; ", parseProductIngredients(values.get(10))));
+        rowValues.add(serializeSupplierPurchasePrices(values.get(11)));
+        return List.copyOf(rowValues);
+    }
+
+    private long resolveProductCategoryId(Connection connection, String categoryName, Long productId)
+            throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("""
+                SELECT category_id, is_active FROM product_categories
+                WHERE category_name = ?
+                FOR UPDATE
+                """)) {
+            statement.setString(1, categoryName);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                if (!resultSet.next()) {
+                    throw new IllegalArgumentException("Related record not found: " + categoryName);
+                }
+                long categoryId = resultSet.getLong(1);
+                boolean active = resultSet.getBoolean(2);
+                if (resultSet.next()) {
+                    throw new IllegalArgumentException("Related record name is ambiguous: " + categoryName);
+                }
+                if (!active) {
+                    if (productId == null) {
+                        throw new IllegalArgumentException(Localization.text(
+                                "Không thể gán danh mục đã ngừng hoạt động cho sản phẩm."));
+                    }
+                    try (PreparedStatement product = connection.prepareStatement(
+                            "SELECT category_id FROM products WHERE product_id = ? FOR UPDATE")) {
+                        product.setLong(1, productId);
+                        try (ResultSet currentProduct = product.executeQuery()) {
+                            if (!currentProduct.next() || currentProduct.getLong(1) != categoryId) {
+                                throw new IllegalArgumentException(Localization.text(
+                                        "Không thể gán danh mục đã ngừng hoạt động cho sản phẩm."));
+                            }
+                        }
+                    }
+                }
+                return categoryId;
+            }
+        }
+    }
+
+    public static Map<String, BigDecimal> parseSupplierPurchasePrices(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Map.of();
+        }
+        Map<String, BigDecimal> prices = new LinkedHashMap<>();
+        Set<String> normalizedCodes = new LinkedHashSet<>();
+        for (String part : raw.split(";", -1)) {
+            String entry = part.trim();
+            int separator = entry.indexOf('=');
+            if (separator <= 0 || separator != entry.lastIndexOf('=')
+                    || separator == entry.length() - 1) {
+                throw new IllegalArgumentException("Giá nhập phải có định dạng mã NCC = giá USD.");
+            }
+            String code = entry.substring(0, separator).trim();
+            String priceText = entry.substring(separator + 1).trim();
+            if (code.isEmpty() || code.length() > 20 || code.chars().anyMatch(Character::isWhitespace)) {
+                throw new IllegalArgumentException("Mã nhà cung cấp trong giá nhập không hợp lệ.");
+            }
+            if (!normalizedCodes.add(code.toLowerCase(Locale.ROOT))) {
+                throw new IllegalArgumentException("Giá nhập nhà cung cấp bị trùng.");
+            }
+            try {
+                prices.put(code, parseUnitPrice(priceText));
+            } catch (IllegalArgumentException exception) {
+                throw new IllegalArgumentException(Localization.text(
+                        "Giá nhập phải là số hợp lệ (ví dụ: 1.25 USD)."), exception);
+            }
+        }
+        return Map.copyOf(prices);
+    }
+
+    private String serializeSupplierPurchasePrices(String raw) {
+        return parseSupplierPurchasePrices(raw).entrySet().stream()
+                .map(entry -> entry.getKey() + "=" + entry.getValue().toPlainString())
+                .collect(Collectors.joining(";"));
+    }
+
+    public static List<String> parseProductIngredients(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        List<String> ingredients = new ArrayList<>();
+        Set<String> normalizedIngredients = new LinkedHashSet<>();
+        for (String part : raw.split(";", -1)) {
+            String ingredient = part.trim();
+            if (ingredient.isEmpty()) {
+                throw new IllegalArgumentException("Hoạt chất không được để trống giữa các dấu chấm phẩy.");
+            }
+            requireFieldLength(ingredient, 120, "Hoạt chất");
+            if (!normalizedIngredients.add(ingredient.toLowerCase(Locale.ROOT))) {
+                throw new IllegalArgumentException("Hoạt chất bị trùng.");
+            }
+            ingredients.add(ingredient);
+        }
+        return List.copyOf(ingredients);
     }
 
     static int parseMinimumAge(String raw) {
@@ -3387,7 +3516,8 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
             return java.math.BigDecimal.ZERO;
         }
         try {
-            String cleaned = raw.replace("VNĐ", "").replace("VND", "").replace("đ", "").replace("₫", "")
+            String cleaned = raw.replace("VNĐ", "").replace("VND", "").replace("USD", "")
+                    .replace("đ", "").replace("₫", "")
                     .replaceAll("\\s+", "");
             if (cleaned.startsWith("-")) {
                 throw new IllegalArgumentException("Giá bán không được âm.");
@@ -3408,28 +3538,14 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
             }
             return price;
         } catch (NumberFormatException ex) {
-            throw new IllegalArgumentException("Giá bán phải là số hợp lệ (ví dụ: 25000).");
+            throw new IllegalArgumentException("Giá bán phải là số hợp lệ (ví dụ: 25.00 USD).");
         }
     }
     private void synchronizeProductSuppliers(Connection connection, long productId, String supplierNames)
             throws SQLException {
-        List<Long> desiredSupplierIds = new ArrayList<>();
+        Set<Long> desiredSupplierIds = new LinkedHashSet<>();
         Set<String> normalizedNames = new LinkedHashSet<>();
-        if (supplierNames != null && !supplierNames.isBlank()) {
-            for (String part : supplierNames.split(",", -1)) {
-                String name = part.trim();
-                if (name.isEmpty()) {
-                    throw new IllegalArgumentException("Tên nhà cung cấp không được để trống giữa các dấu phẩy.");
-                }
-                if (!normalizedNames.add(name.toLowerCase(Locale.ROOT))) {
-                    throw new IllegalArgumentException("Tên nhà cung cấp bị trùng.");
-                }
-                desiredSupplierIds.add(resolveId(connection,
-                        "SELECT supplier_id FROM suppliers WHERE supplier_name = ?", name));
-            }
-        }
-
-        List<Long> existingSupplierIds = new ArrayList<>();
+        Set<Long> existingSupplierIds = new LinkedHashSet<>();
         try (PreparedStatement statement = connection.prepareStatement(
                 "SELECT supplier_id FROM supplier_products WHERE product_id = ?")) {
             statement.setLong(1, productId);
@@ -3439,6 +3555,44 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                 }
             }
         }
+        if (supplierNames == null || supplierNames.isBlank()) {
+            throw new IllegalArgumentException(Localization.text(
+                    "Mỗi sản phẩm phải có ít nhất một nhà cung cấp."));
+        }
+        for (String part : supplierNames.split("\\s*\\|\\s*", -1)) {
+            String name = part.trim();
+            if (name.isEmpty()) {
+                throw new IllegalArgumentException(Localization.text(
+                        "Tên nhà cung cấp không được để trống giữa các dấu |."));
+            }
+            if (!normalizedNames.add(name.toLowerCase(Locale.ROOT))) {
+                throw new IllegalArgumentException("Tên nhà cung cấp bị trùng.");
+            }
+            try (PreparedStatement statement = connection.prepareStatement(
+                    "SELECT supplier_id, is_active FROM suppliers WHERE supplier_name = ?")) {
+                statement.setString(1, name);
+                try (ResultSet resultSet = statement.executeQuery()) {
+                    if (!resultSet.next()) {
+                        throw new IllegalArgumentException("Related record not found: " + name);
+                    }
+                    long supplierId = resultSet.getLong(1);
+                    boolean active = resultSet.getBoolean(2);
+                    if (resultSet.next()) {
+                        throw new IllegalArgumentException("Related record name is ambiguous: " + name);
+                    }
+                    if (!active && !existingSupplierIds.contains(supplierId)) {
+                        throw new IllegalArgumentException(Localization.text(
+                                "Không thể liên kết nhà cung cấp đã ngừng hợp tác với sản phẩm."));
+                    }
+                    desiredSupplierIds.add(supplierId);
+                }
+            }
+        }
+        if (desiredSupplierIds.isEmpty()) {
+            throw new IllegalArgumentException(Localization.text(
+                    "Mỗi sản phẩm phải có ít nhất một nhà cung cấp."));
+        }
+
         for (long existingSupplierId : existingSupplierIds) {
             if (!desiredSupplierIds.contains(existingSupplierId)) {
                 execute(connection,
@@ -3449,23 +3603,64 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
                         });
             }
         }
-        for (long supplierId : desiredSupplierIds) {
+        for (long desiredSupplierId : desiredSupplierIds) {
+            if (existingSupplierIds.contains(desiredSupplierId)) {
+                continue;
+            }
             execute(connection, """
                     INSERT INTO supplier_products (supplier_id, product_id, purchase_price)
                     VALUES (?, ?, 0)
-                    ON DUPLICATE KEY UPDATE purchase_price = supplier_products.purchase_price
                     """, statement -> {
-                statement.setLong(1, supplierId);
+                statement.setLong(1, desiredSupplierId);
                 statement.setLong(2, productId);
             });
         }
     }
 
-    private ModuleRow createSupplier(List<String> values) {
-        requireSize("UC-09", values, 6);
-        if (values.get(0).isBlank() || values.get(1).isBlank()) {
-            throw new IllegalArgumentException("Mã nhà cung cấp và tên nhà cung cấp là bắt buộc.");
+    private void validateUniqueProductNamePerSupplier(Connection connection, long productId)
+            throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("""
+                SELECT 1
+                FROM products candidate
+                JOIN supplier_products candidate_supplier
+                    ON candidate_supplier.product_id = candidate.product_id
+                JOIN supplier_products existing_supplier
+                    ON existing_supplier.supplier_id = candidate_supplier.supplier_id
+                JOIN products existing_product
+                    ON existing_product.product_id = existing_supplier.product_id
+                WHERE candidate.product_id = ?
+                  AND existing_product.product_id <> candidate.product_id
+                  AND REPLACE(LOWER(existing_product.product_name), 'đ', 'd')
+                      = REPLACE(LOWER(candidate.product_name), 'đ', 'd')
+                LIMIT 1
+                """)) {
+            statement.setLong(1, productId);
+            try (ResultSet resultSet = statement.executeQuery()) {
+                if (resultSet.next()) {
+                    throw new IllegalArgumentException(Localization.text(
+                            "Nhà cung cấp này đã có sản phẩm cùng tên."));
+                }
+            }
         }
+    }
+
+    private void replaceProductIngredients(Connection connection, long productId, String rawIngredients)
+            throws SQLException {
+        execute(connection, "DELETE FROM product_ingredients WHERE product_id = ?",
+                statement -> statement.setLong(1, productId));
+        for (String ingredient : parseProductIngredients(rawIngredients)) {
+            execute(connection, """
+                    INSERT INTO product_ingredients (product_id, ingredient_name)
+                    VALUES (?, ?)
+                    """, statement -> {
+                statement.setLong(1, productId);
+                statement.setString(2, ingredient);
+            });
+        }
+    }
+
+    private ModuleRow createSupplier(List<String> values) {
+        validateSupplierFields(values);
         long id = insert("""
                 INSERT INTO suppliers (supplier_code, supplier_name, phone, email, address, is_active)
                 VALUES (?, ?, ?, ?, ?, ?)
@@ -3481,10 +3676,7 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
     }
 
     private ModuleRow updateSupplier(long id, List<String> values) {
-        requireSize("UC-09", values, 6);
-        if (values.get(0).isBlank() || values.get(1).isBlank()) {
-            throw new IllegalArgumentException("Mã nhà cung cấp và tên nhà cung cấp là bắt buộc.");
-        }
+        validateSupplierFields(values);
         execute("""
                 UPDATE suppliers SET supplier_code = ?, supplier_name = ?, phone = ?, email = ?, address = ?, is_active = ?
                 WHERE supplier_id = ?
@@ -3498,6 +3690,51 @@ public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, Inven
             statement.setLong(7, id);
         });
         return row(id, values);
+    }
+
+    public static void validateSupplierFields(List<String> values) {
+        requireSize("UC-09", values, 6);
+        String code = values.get(0).trim();
+        String name = values.get(1).trim();
+        String phone = values.get(2).trim();
+        String email = values.get(3).trim();
+        if (code.isEmpty() || name.isEmpty()) {
+            throw new IllegalArgumentException("Mã nhà cung cấp và tên nhà cung cấp là bắt buộc.");
+        }
+        if (!code.matches("NCC\\d{3,4}")) {
+            throw new IllegalArgumentException(Localization.text(
+                    "Mã NCC phải có định dạng NCC + 4 chữ số (ví dụ NCC0001)."));
+        }
+        if (phone.isEmpty() && email.isEmpty()) {
+            throw new IllegalArgumentException(Localization.text(
+                    "Nhà cung cấp cần có ít nhất số điện thoại hoặc email."));
+        }
+        if (code.length() > 20 || name.length() > 150 || phone.length() > 20
+                || email.length() > 120 || values.get(4).length() > 255) {
+            throw new IllegalArgumentException("Thông tin nhà cung cấp vượt quá độ dài cho phép.");
+        }
+        if (code.chars().anyMatch(Character::isWhitespace)) {
+            throw new IllegalArgumentException("Mã nhà cung cấp không được chứa khoảng trắng.");
+        }
+        if (code.indexOf(';') >= 0 || code.indexOf('=') >= 0) {
+            throw new IllegalArgumentException(Localization.text(
+                    "Mã nhà cung cấp không được chứa dấu ; hoặc =."));
+        }
+        if (name.indexOf('|') >= 0) {
+            throw new IllegalArgumentException(Localization.text(
+                    "Tên nhà cung cấp không được chứa dấu |."));
+        }
+        if (!phone.isEmpty()) {
+            String digits = phone.replaceAll("\\D", "");
+            if (!phone.matches("\\+?[0-9][0-9 ()-]*") || digits.length() < 7 || digits.length() > 15) {
+                throw new IllegalArgumentException("Số điện thoại nhà cung cấp không hợp lệ.");
+            }
+        }
+        if (!email.isEmpty()
+                && (containsWhitespace(email) || !email.matches("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"))) {
+            throw new IllegalArgumentException("Email nhà cung cấp không hợp lệ.");
+        }
+        parseStatus(values.get(5));
     }
 
     private ModuleRow createLocation(List<String> values) {

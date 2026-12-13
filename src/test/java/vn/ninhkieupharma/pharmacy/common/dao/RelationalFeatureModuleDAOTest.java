@@ -10,6 +10,7 @@ import vn.ninhkieupharma.pharmacy.common.dao.InventoryWorkflowDAO;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -125,10 +126,59 @@ class RelationalFeatureModuleDAOTest {
     @Test
     void validatesProductCodeAndParsesGroupedSellingPrices() {
         assertThrows(IllegalArgumentException.class, () -> dao.create("UC-08",
-                List.of("X".repeat(31), "T", "N", "", "Hộp", "10", "FALSE", "ACTIVE", "", "0")));
+                List.of("X".repeat(31), "T", "N", "", "Hộp", "10", "FALSE", "ACTIVE", "", "0", "", "")));
+        assertThrows(IllegalArgumentException.class, () -> dao.create("UC-08",
+                List.of("SP1", "Test", "Category", "", "Hộp", "10", "No", "ACTIVE",
+                        "Supplier", "0", "", "")));
+        assertThrows(IllegalArgumentException.class, () -> dao.create("UC-08",
+                List.of("SP0001", "Test", "Category", "", "Hộp", "0", "No", "ACTIVE",
+                        "Supplier", "0", "", "SUP=1")));
+        assertThrows(IllegalArgumentException.class, () -> dao.create("UC-08",
+                List.of("SP0001", "Test", "Category", "", "Hộp", "10", "maybe", "ACTIVE",
+                        "Supplier", "0", "", "SUP=1")));
         assertEquals(new BigDecimal("1234.56"), RelationalFeatureModuleDAO.parseUnitPrice("1.234,56 ₫"));
         assertEquals(new BigDecimal("1234.56"), RelationalFeatureModuleDAO.parseUnitPrice("1,234.56 VND"));
+        assertEquals(new BigDecimal("25.00"), RelationalFeatureModuleDAO.parseUnitPrice("25.00 USD"));
         assertThrows(IllegalArgumentException.class, () -> RelationalFeatureModuleDAO.parseUnitPrice("1,2,3"));
+    }
+
+    @Test
+    void validatesProductIngredientsAndSupplierContactDetailsAtTheDaoBoundary() {
+        assertEquals(List.of("Paracetamol", "Caffeine"),
+                RelationalFeatureModuleDAO.parseProductIngredients(" Paracetamol ; Caffeine "));
+        assertThrows(IllegalArgumentException.class,
+                () -> RelationalFeatureModuleDAO.parseProductIngredients("Paracetamol; "));
+        assertThrows(IllegalArgumentException.class,
+                () -> RelationalFeatureModuleDAO.parseProductIngredients("Paracetamol; paracetamol"));
+        assertEquals(Map.of("NCC001", new BigDecimal("1250.00"), "NCC002", new BigDecimal("1500.00")),
+                RelationalFeatureModuleDAO.parseSupplierPurchasePrices("NCC001=1,250.00;NCC002=1500"));
+        assertThrows(IllegalArgumentException.class,
+                () -> RelationalFeatureModuleDAO.parseSupplierPurchasePrices("NCC001=10;NCC001=20"));
+        assertThrows(IllegalArgumentException.class,
+                () -> RelationalFeatureModuleDAO.parseSupplierPurchasePrices("NCC001="));
+
+        assertDoesNotThrow(() -> RelationalFeatureModuleDAO.validateSupplierFields(
+                List.of("NCC0001", "Test supplier", "+1 (202) 555-0144",
+                        "contact@example.com", "", "ACTIVE")));
+        assertDoesNotThrow(() -> RelationalFeatureModuleDAO.validateSupplierFields(
+                List.of("NCC001", "Legacy supplier", "", "legacy@example.com", "", "ACTIVE")));
+        assertThrows(IllegalArgumentException.class, () -> RelationalFeatureModuleDAO.validateSupplierFields(
+                List.of("NCC-TEST", "Test supplier", "+1 (202) 555-0144",
+                        "contact@example.com", "", "ACTIVE")));
+        assertThrows(IllegalArgumentException.class, () -> RelationalFeatureModuleDAO.validateSupplierFields(
+                List.of("NCC0001", "Test supplier", "", "", "", "ACTIVE")));
+        assertThrows(IllegalArgumentException.class, () -> RelationalFeatureModuleDAO.validateSupplierFields(
+                List.of("NCC0001", "Test supplier", "call me", "", "", "ACTIVE")));
+        assertThrows(IllegalArgumentException.class, () -> RelationalFeatureModuleDAO.validateSupplierFields(
+                List.of("NCC0001", "Test supplier", "", "not-an-email", "", "ACTIVE")));
+        assertThrows(IllegalArgumentException.class, () -> RelationalFeatureModuleDAO.validateSupplierFields(
+                List.of("NCC;TEST", "Test supplier", "", "contact@example.com", "", "ACTIVE")));
+        assertDoesNotThrow(() -> RelationalFeatureModuleDAO.validateSupplierFields(
+                List.of("NCC0001", "Supplier, Inc.", "", "contact@example.com", "", "ACTIVE")));
+        assertThrows(IllegalArgumentException.class, () -> RelationalFeatureModuleDAO.validateSupplierFields(
+                List.of("NCC0001", "Supplier | Inc.", "", "contact@example.com", "", "ACTIVE")));
+        assertThrows(IllegalArgumentException.class, () -> RelationalFeatureModuleDAO.validateSupplierFields(
+                List.of("NCC0001", "Test supplier", "", "contact@example.com", "", "UNKNOWN")));
     }
 
     @Test

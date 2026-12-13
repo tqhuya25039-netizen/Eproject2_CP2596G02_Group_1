@@ -18,6 +18,8 @@ On Windows x64, run `.\environment\build-windows.ps1` in PowerShell with JDK 21 
 
 1. Install JDK 21 or later, Maven 3.9 or later, and MySQL 8.0.16 or later. Check `java -version` and `mvn -version` in a terminal. The launcher can also find Maven through `MAVEN_HOME` or a NetBeans installation under Program Files.
 2. Start MySQL. Import [`environment/01_schema_nkp_db.sql`](environment/01_schema_nkp_db.sql) to create the `nkp_db` database and its tables. Select the new database, then import [`environment/02_seed_nkp_db.sql`](environment/02_seed_nkp_db.sql) to load sample data and the `admin_demo` account. You can use MySQL Workbench or phpMyAdmin.
+
+For an existing database created before barcode was removed from products, select that database in phpMyAdmin and run [`environment/03_remove_product_barcode.sql`](environment/03_remove_product_barcode.sql) once. This removes the barcode column and permanently deletes its stored values.
 3. Open PowerShell in the project root and run `.\environment\run.bat`. When prompted, enter the MySQL connection settings and set an initial password for `admin_demo`. The script suggests host `127.0.0.1`, port `3306`, database `nkp_db`, and MySQL user `root`.
 4. Sign in as `admin_demo` with the password you just set. To try the staff role, open **Employees & Accounts (UC-01)** and create a `STAFF` account.
 
@@ -43,6 +45,8 @@ Set the following environment variables in your terminal session or IDE run conf
 `employees` stores staff profiles and account information in the same row. `schedule_assignments` stores both shift assignments and attendance records. The `has_attendance` flag distinguishes a shift without an attendance record from one with an absence record.
 
 Each foreign key in the schema represents a one-to-many relationship. Many-to-many relationships, such as suppliers and products, invoices and products, or employees and work schedules, are joined through `supplier_products`, `sale_items`, and `schedule_assignments`, respectively.
+
+Product maintenance allows categories and suppliers to be shared by multiple products. A product name can be reused with a different supplier, but not for the same supplier; this comparison ignores case and Vietnamese diacritics. New products must use an active category and at least one active supplier, and suppliers must have a phone number or email address. Supplier purchase prices are not entered through product maintenance; new product-supplier links are stored with a purchase price of 0, while existing prices are retained when their links are kept. The selling price is entered as a positive numeric USD amount and stored in VND. Dosage form and unit offer common dropdown choices while allowing custom entries. Prescription requirement and product status each use a mutually exclusive radio-button pair. Existing products can retain links to categories or suppliers that have since been deactivated. Active ingredients are managed with the product and are used by the sales allergy warning.
 
 ## Tests
 

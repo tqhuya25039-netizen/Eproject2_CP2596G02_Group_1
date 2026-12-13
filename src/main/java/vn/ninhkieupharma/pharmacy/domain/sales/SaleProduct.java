@@ -12,17 +12,9 @@ public record SaleProduct(
         boolean prescriptionRequired,
         BigDecimal sellingPrice,
         BigDecimal stockOnHand,
-        List<String> ingredients,
-        String barcode) {
+        List<String> ingredients) {
     public SaleProduct {
         ingredients = List.copyOf(ingredients);
-        barcode = barcode == null ? "" : barcode;
-    }
-
-    public SaleProduct(
-            UUID id, String code, String name, String unit, boolean prescriptionRequired,
-            BigDecimal sellingPrice, BigDecimal stockOnHand, List<String> ingredients) {
-        this(id, code, name, unit, prescriptionRequired, sellingPrice, stockOnHand, ingredients, "");
     }
 
     @Override
