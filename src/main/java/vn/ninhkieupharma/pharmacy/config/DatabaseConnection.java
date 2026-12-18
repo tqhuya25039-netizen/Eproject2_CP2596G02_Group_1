@@ -8,7 +8,7 @@ import java.util.Properties;
 public final class DatabaseConnection {
     private static final String SCHEMA_MISMATCH_PREFIX = "Database schema is missing required";
     private static final String SCHEMA_SETUP_HINT = "Initialize a new database with "
-            + "environment/01_schema_nkp_db.sql and set PHARMACY_DB_NAME to its name.";
+            + "environment/01_nkp_db.sql and set PHARMACY_DB_NAME to its name.";
     private static volatile DatabaseSettings selectedSettings;
     private static final java.util.Set<String> REQUIRED_TABLES = java.util.Set.of(
             "roles", "employees", "shifts", "employee_availabilities",

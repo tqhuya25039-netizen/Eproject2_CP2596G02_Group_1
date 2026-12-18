@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfEnvironmentVariable;
 import vn.ninhkieupharma.pharmacy.common.auth.PasswordHasher;
 
+import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.List;
@@ -26,6 +27,47 @@ class DatabaseSetupTest {
                         """));
         assertThrows(DatabaseSetup.SetupException.class,
                 () -> DatabaseSetup.splitStatements("INSERT INTO labels VALUES ('unfinished);"));
+    }
+
+    @Test
+    void extractsOnlyTheRequestedSectionFromTheUnifiedSqlFile() throws Exception {
+        String source = """
+                -- BEGIN SECTION: SCHEMA
+                CREATE TABLE test_table (id INT);
+                -- END SECTION: SCHEMA
+                -- BEGIN SECTION: SAMPLE_DATA
+                INSERT INTO test_table VALUES (1);
+                -- END SECTION: SAMPLE_DATA
+                """;
+
+        assertEquals("CREATE TABLE test_table (id INT);",
+                DatabaseSetup.extractSection(source, "SCHEMA").trim());
+        assertEquals("INSERT INTO test_table VALUES (1);",
+                DatabaseSetup.extractSection(source, "SAMPLE_DATA").trim());
+        assertThrows(DatabaseSetup.SetupException.class,
+                () -> DatabaseSetup.extractSection(source, "MISSING"));
+    }
+
+    @Test
+    void unifiedSqlResourceKeepsSchemaSeedAndLegacyMigrationSectionsParsable() throws Exception {
+        String source;
+        try (var input = DatabaseSetup.class.getResourceAsStream("/database/01_nkp_db.sql")) {
+            assertTrue(input != null);
+            source = new String(input.readAllBytes(), StandardCharsets.UTF_8);
+        }
+
+        List<String> schema = DatabaseSetup.splitStatements(DatabaseSetup.extractSection(source, "SCHEMA"));
+        List<String> sample = DatabaseSetup.splitStatements(
+                DatabaseSetup.extractSection(source, "SAMPLE_DATA"));
+        List<String> migration = DatabaseSetup.splitStatements(
+                DatabaseSetup.extractSection(source, "LEGACY_BARCODE_MIGRATION"));
+
+        assertTrue(schema.stream().anyMatch(statement -> statement.startsWith("CREATE TABLE roles")));
+        assertTrue(schema.stream().anyMatch(statement -> statement.startsWith("CREATE TABLE inventory_movements")));
+        assertTrue(sample.stream().anyMatch(statement -> statement.startsWith("INSERT INTO products")));
+        assertTrue(sample.stream().anyMatch(statement -> statement.equals("COMMIT")));
+        assertTrue(migration.stream().anyMatch(statement -> statement.startsWith("PREPARE ")));
+        assertTrue(migration.stream().anyMatch(statement -> statement.startsWith("EXECUTE ")));
     }
 
     @Test

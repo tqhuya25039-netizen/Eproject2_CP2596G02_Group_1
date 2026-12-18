@@ -14,8 +14,7 @@ import java.util.List;
 import java.util.regex.Pattern;
 
 public final class DatabaseSetup {
-    private static final String SCHEMA_RESOURCE = "/database/01_schema_nkp_db.sql";
-    private static final String SAMPLE_RESOURCE = "/database/02_seed_nkp_db.sql";
+    private static final String DATABASE_RESOURCE = "/database/01_nkp_db.sql";
     private static final Pattern LOGIN_HASH = Pattern.compile("\\$2a?\\$(?:0[4-9]|[12][0-9]|30)\\$[./A-Za-z0-9]{53}");
     private static final Pattern SCHEMA_COMMAND = Pattern.compile("(?is)CREATE TABLE [a-z_0-9]+\\s*\\(.*");
     private static final Pattern SAMPLE_COMMAND = Pattern.compile("(?is)(?:INSERT INTO|UPDATE) [a-z_0-9]+\\s+.*");
@@ -67,8 +66,9 @@ public final class DatabaseSetup {
             throw new IllegalArgumentException("The administrator username must be 1–50 characters long.");
         }
         String hash = PasswordHasher.hash(adminPassword);
-        List<String> schema = readScript(SCHEMA_RESOURCE, SCHEMA_COMMAND);
-        List<String> sample = loadSampleData ? readScript(SAMPLE_RESOURCE, SAMPLE_COMMAND) : List.of();
+        List<String> schema = readScript(DATABASE_RESOURCE, "SCHEMA", SCHEMA_COMMAND);
+        List<String> sample = loadSampleData
+                ? readScript(DATABASE_RESOURCE, "SAMPLE_DATA", SAMPLE_COMMAND) : List.of();
         String database = "`" + settings.database().replace("`", "``") + "`";
 
         try (Connection server = DatabaseConnection.open(settings, false);
@@ -164,14 +164,15 @@ public final class DatabaseSetup {
         }
     }
 
-    private static List<String> readScript(String resource, Pattern allowedCommand) throws SQLException {
+    private static List<String> readScript(
+            String resource, String sectionName, Pattern allowedCommand) throws SQLException {
         try (var input = DatabaseSetup.class.getResourceAsStream(resource)) {
             if (input == null) {
                 throw new SetupException("The installation is missing a required SQL file.");
             }
             String source = new String(input.readAllBytes(), StandardCharsets.UTF_8);
             List<String> commands = new ArrayList<>();
-            for (String command : splitStatements(source)) {
+            for (String command : splitStatements(extractSection(source, sectionName))) {
                 if (command.matches("(?is)SET NAMES utf8mb4|START TRANSACTION|COMMIT|USE nkp_db"
                         + "|CREATE DATABASE IF NOT EXISTS nkp_db\\s+CHARACTER SET utf8mb4\\s+COLLATE utf8mb4_unicode_ci")) {
                     continue;
@@ -185,6 +186,23 @@ public final class DatabaseSetup {
         } catch (IOException exception) {
             throw new SetupException("Could not read a bundled SQL file.", exception);
         }
+    }
+
+    static String extractSection(String source, String sectionName) throws SetupException {
+        String beginMarker = "-- BEGIN SECTION: " + sectionName;
+        String endMarker = "-- END SECTION: " + sectionName;
+        int begin = source.indexOf(beginMarker);
+        int end = source.indexOf(endMarker);
+        if (begin < 0 || end < 0 || end <= begin
+                || source.indexOf(beginMarker, begin + beginMarker.length()) >= 0
+                || source.indexOf(endMarker, end + endMarker.length()) >= 0) {
+            throw new SetupException("A bundled SQL file has a missing or duplicated section.");
+        }
+        int contentStart = source.indexOf('\n', begin + beginMarker.length());
+        if (contentStart < 0 || contentStart >= end) {
+            throw new SetupException("A bundled SQL file has an invalid section.");
+        }
+        return source.substring(contentStart + 1, end);
     }
 
     static List<String> splitStatements(String source) throws SetupException {

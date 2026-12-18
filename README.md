@@ -17,9 +17,9 @@ On Windows x64, run `.\environment\build-windows.ps1` in PowerShell with JDK 21 
 ## Run from source on Windows
 
 1. Install JDK 21 or later, Maven 3.9 or later, and MySQL 8.0.16 or later. Check `java -version` and `mvn -version` in a terminal. The launcher can also find Maven through `MAVEN_HOME` or a NetBeans installation under Program Files.
-2. Start MySQL. Import [`environment/01_schema_nkp_db.sql`](environment/01_schema_nkp_db.sql) to create the `nkp_db` database and its tables. Select the new database, then import [`environment/02_seed_nkp_db.sql`](environment/02_seed_nkp_db.sql) to load sample data and the `admin_demo` account. You can use MySQL Workbench or phpMyAdmin.
+2. Start MySQL. Import [`environment/01_nkp_db.sql`](environment/01_nkp_db.sql) to create the `nkp_db` database, its tables, and sample data. The file keeps the schema and sample data in separate marked sections so the application can still offer sample data as an optional choice.
 
-For an existing database created before barcode was removed from products, select that database in phpMyAdmin and run [`environment/03_remove_product_barcode.sql`](environment/03_remove_product_barcode.sql) once. This removes the barcode column and permanently deletes its stored values.
+For an existing database created before barcode was removed from products, select that database and run only the `LEGACY_BARCODE_MIGRATION` section in [`environment/01_nkp_db.sql`](environment/01_nkp_db.sql) once. Do not import the full file into an existing database; the migration permanently removes the old barcode column and its stored values.
 3. Open PowerShell in the project root and run `.\environment\run.bat`. When prompted, enter the MySQL connection settings and set an initial password for `admin_demo`. The script suggests host `127.0.0.1`, port `3306`, database `nkp_db`, and MySQL user `root`.
 4. Sign in as `admin_demo` with the password you just set. To try the staff role, open **Employees & Accounts (UC-01)** and create a `STAFF` account.
 

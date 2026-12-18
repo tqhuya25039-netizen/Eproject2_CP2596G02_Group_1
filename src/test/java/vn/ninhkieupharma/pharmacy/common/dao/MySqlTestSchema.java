@@ -16,8 +16,7 @@ import java.util.stream.Collectors;
 
 final class MySqlTestSchema implements AutoCloseable {
     static final String ENABLED_ENV = "PHARMACY_DB_WRITE_INTEGRATION_TEST";
-    private static final Path SCHEMA_SQL = Path.of("environment", "01_schema_nkp_db.sql");
-    private static final Path SEED_SQL = Path.of("environment", "02_seed_nkp_db.sql");
+    private static final Path DATABASE_SQL = Path.of("environment", "01_nkp_db.sql");
     private static final String JDBC_OPTIONS =
             "?useUnicode=true&characterEncoding=UTF-8&serverTimezone=Asia/Ho_Chi_Minh";
 
@@ -52,8 +51,9 @@ final class MySqlTestSchema implements AutoCloseable {
     static MySqlTestSchema withCurrentSchema() throws IOException, SQLException {
         MySqlTestSchema schema = open();
         try {
-            schema.executeScript(SCHEMA_SQL);
-            schema.executeScript(SEED_SQL);
+            String databaseScript = Files.readString(DATABASE_SQL);
+            schema.executeScript(scriptSection(databaseScript, "SCHEMA"));
+            schema.executeScript(scriptSection(databaseScript, "SAMPLE_DATA"));
             return schema;
         } catch (IOException | SQLException | RuntimeException exception) {
             try {
@@ -92,12 +92,28 @@ final class MySqlTestSchema implements AutoCloseable {
                                 + "CHARACTER SET utf8mb4\\s+COLLATE utf8mb4_unicode_ci")) {
                     continue;
                 }
+
                 if (statementSql.matches("(?is)^(USE\\b|(?:CREATE|ALTER|DROP)\\s+(?:DATABASE|SCHEMA)\\b).*")) {
                     throw new IllegalArgumentException("The schema fixture already selected a disposable database.");
                 }
                 statement.execute(statementSql);
             }
         }
+    }
+
+    private static String scriptSection(String source, String sectionName) {
+        String beginMarker = "-- BEGIN SECTION: " + sectionName;
+        String endMarker = "-- END SECTION: " + sectionName;
+        int begin = source.indexOf(beginMarker);
+        int end = source.indexOf(endMarker);
+        if (begin < 0 || end <= begin) {
+            throw new IllegalArgumentException("The database fixture is missing section " + sectionName + ".");
+        }
+        int contentStart = source.indexOf('\n', begin + beginMarker.length());
+        if (contentStart < 0 || contentStart >= end) {
+            throw new IllegalArgumentException("The database fixture has an invalid section " + sectionName + ".");
+        }
+        return source.substring(contentStart + 1, end);
     }
 
     void runInChild(Class<?> mainType, String... args) throws IOException, InterruptedException {

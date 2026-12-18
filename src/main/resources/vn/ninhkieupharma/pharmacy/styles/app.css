@@ -122,6 +122,31 @@
     -fx-padding: 12px 16px;
 }
 
+.form-dialog .form-spinner {
+    -fx-background-color: #FFFFFF;
+    -fx-background-insets: 0;
+    -fx-background-radius: 7px;
+    -fx-border-color: #D1D5DB;
+    -fx-border-insets: 0;
+    -fx-border-radius: 7px;
+    -fx-border-width: 1px;
+    -fx-padding: 0;
+}
+
+.form-dialog .form-spinner:focused {
+    -fx-border-color: #1E40AF;
+}
+
+.form-dialog .form-spinner .spinner-editor {
+    -fx-background-color: transparent;
+    -fx-background-insets: 0;
+    -fx-background-radius: 0;
+    -fx-border-color: transparent;
+    -fx-border-insets: 0;
+    -fx-border-radius: 0;
+    -fx-padding: 11px 12px;
+}
+
 .form-dialog .text-area .content {
     -fx-padding: 12px 16px;
 }

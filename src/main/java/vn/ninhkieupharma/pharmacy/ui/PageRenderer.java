@@ -30,7 +30,6 @@ import javafx.scene.control.Button;
 import javafx.scene.control.ButtonBar;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.CheckBox;
-import javafx.scene.control.CheckMenuItem;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Control;
 import javafx.scene.control.DatePicker;
@@ -40,7 +39,6 @@ import javafx.scene.control.Hyperlink;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListCell;
 import javafx.scene.control.ListView;
-import javafx.scene.control.MenuButton;
 import javafx.scene.control.PasswordField;
 import javafx.scene.control.RadioButton;
 import javafx.scene.control.SelectionMode;
@@ -577,6 +575,19 @@ public class PageRenderer {
         search.setPrefWidth(420);
         search.setMaxWidth(Double.MAX_VALUE);
         actions.getChildren().add(search);
+        Button supplierProductsButton = null;
+        if ("UC-09".equals(module.id())) {
+            supplierProductsButton = new Button(Localization.text("Xem sản phẩm đang cung cấp"));
+            supplierProductsButton.getStyleClass().add("button-secondary");
+            supplierProductsButton.disableProperty().bind(
+                    renderedTable.table().getSelectionModel().selectedItemProperty().isNull());
+            supplierProductsButton.setOnAction(event -> {
+                ModuleRow selected = renderedTable.table().getSelectionModel().getSelectedItem();
+                if (selected != null) {
+                    showSupplierProducts(selected);
+                }
+            });
+        }
         if (workflowStatusFilter != null) {
             actions.getChildren().add(workflowStatusFilter);
         }
@@ -1093,6 +1104,10 @@ public class PageRenderer {
                     actions.getChildren().add(historyButton);
                 }
             }
+        }
+
+        if (supplierProductsButton != null) {
+            actions.getChildren().add(supplierProductsButton);
         }
 
         if (module.report()) {
@@ -2693,7 +2708,7 @@ public class PageRenderer {
                 && (maximumPrice == null || price.compareTo(maximumPrice) <= 0);
     }
 
-    private static String normalizeProductSearch(String value) {
+    static String normalizeProductSearch(String value) {
         String decomposed = Normalizer.normalize(
                 value == null ? "" : value.toLowerCase(Locale.ROOT).replace('đ', 'd'),
                 Normalizer.Form.NFD);
@@ -3219,7 +3234,7 @@ public class PageRenderer {
         ObservableList<ModuleRow> source = FXCollections.observableArrayList(rows);
         FilteredList<ModuleRow> filteredRows = new FilteredList<>(source, row -> true);
         table.setItems(filteredRows);
-        if ("UC-12".equals(module.id()) || "UC-13".equals(module.id())
+        if ("UC-09".equals(module.id()) || "UC-12".equals(module.id()) || "UC-13".equals(module.id())
                 || "UC-14".equals(module.id()) || "UC-15".equals(module.id())) {
             table.setRowFactory(view -> {
                 javafx.scene.control.TableRow<ModuleRow> row =
@@ -3233,6 +3248,8 @@ public class PageRenderer {
                             && event.getClickCount() == 2) {
                         if ("UC-12".equals(module.id())) {
                             showGoodsReceiptDetails(row.getItem());
+                        } else if ("UC-09".equals(module.id())) {
+                            showSupplierProducts(row.getItem());
                         } else if ("UC-14".equals(module.id())) {
                             showStocktakeDetails(row.getItem());
                         } else if ("UC-15".equals(module.id())) {
@@ -3762,6 +3779,74 @@ public class PageRenderer {
             FeatureModuleService featureService,
             ModuleDefinition module) {
         renderedTable.source().setAll(featureService.findAll(module));
+    }
+
+    private void showSupplierProducts(ModuleRow supplier) {
+        String supplierName = supplier.values().get(1);
+        ModuleDefinition productModule = moduleDefinition("UC-08");
+        List<ModuleRow> products;
+        try {
+            products = featureServices.forModule(productModule).findAll(productModule).stream()
+                    .filter(product -> product.values().size() > 8
+                            && productSuppliedBySupplier(product.values().get(8), supplierName))
+                    .toList();
+        } catch (IllegalArgumentException | IllegalStateException | SecurityException
+                 | DataAccessException exception) {
+            showInformation(
+                    Localization.text("Không thể tải sản phẩm nhà cung cấp"),
+                    Localization.text(exception.getMessage()));
+            return;
+        }
+
+        Dialog<ButtonType> dialog = new Dialog<>();
+        dialog.setTitle(Localization.text("Sản phẩm nhà cung cấp"));
+        dialog.setHeaderText(supplier.values().get(0) + " · " + Localization.productText(supplierName));
+        dialog.initModality(Modality.APPLICATION_MODAL);
+        dialog.getDialogPane().getButtonTypes().add(ButtonType.CLOSE);
+        dialog.getDialogPane().getStyleClass().add("form-dialog");
+        dialog.getDialogPane().setPrefWidth(820);
+        dialog.setResizable(true);
+
+        TableView<ModuleRow> table = new TableView<>();
+        table.getStyleClass().add("data-table");
+        table.setColumnResizePolicy(TableView.CONSTRAINED_RESIZE_POLICY_FLEX_LAST_COLUMN);
+        table.setItems(FXCollections.observableArrayList(products));
+        table.setPrefHeight(Math.min(420, Math.max(130, 90 + products.size() * 38)));
+        addSupplierProductColumn(table, "Mã sản phẩm", 0, 120);
+        addSupplierProductColumn(table, "Tên sản phẩm", 1, 220);
+        addSupplierProductColumn(table, "Danh mục", 2, 150);
+        addSupplierProductColumn(table, "Dạng bào chế", 3, 150);
+        addSupplierProductColumn(table, "Đơn vị", 4, 90);
+
+        Label emptyState = new Label(Localization.text("Nhà cung cấp chưa có sản phẩm nào."));
+        emptyState.getStyleClass().add("table-empty-state");
+        table.setPlaceholder(emptyState);
+
+        VBox content = new VBox(12, table);
+        content.setPadding(new Insets(12, 0, 8, 0));
+        dialog.getDialogPane().setContent(content);
+        dialog.showAndWait();
+    }
+
+    private void addSupplierProductColumn(
+            TableView<ModuleRow> table, String title, int valueIndex, double width) {
+        TableColumn<ModuleRow, String> column = new TableColumn<>(Localization.text(title));
+        column.setCellValueFactory(cell ->
+                new javafx.beans.property.ReadOnlyStringWrapper(
+                        Localization.text(cell.getValue().values().get(valueIndex))));
+        column.setPrefWidth(width);
+        table.getColumns().add(column);
+    }
+
+    static boolean productSuppliedBySupplier(String supplierNames, String supplierName) {
+        if (supplierNames == null || supplierName == null || supplierName.isBlank()) {
+            return false;
+        }
+        String delimiter = supplierNames.contains(" | ") ? "\\s*\\|\\s*" : ",\\s*";
+        String normalizedSupplier = normalizeProductSearch(supplierName);
+        return java.util.Arrays.stream(supplierNames.split(delimiter))
+                .map(PageRenderer::normalizeProductSearch)
+                .anyMatch(normalizedSupplier::equals);
     }
 
     private void showGoodsReceiptDetails(ModuleRow receipt) {
@@ -4816,16 +4901,19 @@ public class PageRenderer {
             ModuleDefinition module,
             ModuleRow existingRow) {
         List<String> oldValues = existingRow == null ? List.of() : existingRow.values();
+        List<ModuleRow> existingProducts = featureServices.forModule(module).findAll(module);
         TextField code = productTextField(module, oldValues, 0, "");
         if (existingRow == null) {
-            code.setText(nextCatalogCode("SP", featureServices.forModule(module).findAll(module), 0));
+            code.setText(nextCatalogCode("SP", existingProducts, 0));
         }
         code.setEditable(false);
         TextField name = productTextField(module, oldValues, 1, "");
-        ComboBox<String> dosageForm = productChoiceField(
-                DOSAGE_FORM_OPTIONS, productValue(oldValues, 3), "Chọn hoặc nhập dạng bào chế");
-        ComboBox<String> unit = productChoiceField(
-                PRODUCT_UNIT_OPTIONS, productValue(oldValues, 4), "Chọn hoặc nhập đơn vị");
+        SearchableChoiceField dosageForm = productChoiceField(
+                productChoiceOptions(DOSAGE_FORM_OPTIONS, existingProducts, 3, productValue(oldValues, 3)),
+                productValue(oldValues, 3), "Chọn hoặc nhập dạng bào chế");
+        SearchableChoiceField unit = productChoiceField(
+                productChoiceOptions(PRODUCT_UNIT_OPTIONS, existingProducts, 4, productValue(oldValues, 4)),
+                productValue(oldValues, 4), "Chọn hoặc nhập đơn vị");
         TextField price = productTextField(module, oldValues, 5, "");
         restrictUsdAmountInput(price);
         price.setPromptText("USD");
@@ -4853,7 +4941,8 @@ public class PageRenderer {
         minimumAge.getEditor().setTextFormatter(new TextFormatter<String>(change ->
                 isValidProductAgeInput(change.getControlNewText()) ? change : null));
         minimumAge.setMaxWidth(Double.MAX_VALUE);
-        minimumAge.getStyleClass().add("text-input");
+        minimumAge.getStyleClass().add("form-spinner");
+        minimumAge.getEditor().getStyleClass().add("spinner-editor");
 
         ComboBox<String> category = new ComboBox<>();
         category.setMaxWidth(Double.MAX_VALUE);
@@ -4882,9 +4971,6 @@ public class PageRenderer {
                 }
             }
         }
-        MenuButton suppliers = new MenuButton();
-        suppliers.setMaxWidth(Double.MAX_VALUE);
-        suppliers.getStyleClass().add("supplier-multiselect");
         ModuleDefinition suppliersModule = moduleDefinition("UC-09");
         List<ModuleRow> supplierRows =
                 featureServices.forModule(suppliersModule).findAll(suppliersModule);
@@ -4900,25 +4986,8 @@ public class PageRenderer {
                 supplierNames.add(selected);
             }
         }
-        Runnable updateSupplierLabel = () -> suppliers.setText(selectedSuppliers.isEmpty()
-                ? Localization.text("Chọn nhà cung cấp")
-                : Localization.productText(String.join(" | ", selectedSuppliers)));
-        for (String supplierName : supplierNames) {
-            CheckMenuItem item = new CheckMenuItem(Localization.productText(supplierName));
-            item.setSelected(selectedSuppliers.contains(supplierName));
-            item.setOnAction(event -> {
-                if (item.isSelected()) {
-                    if (!selectedSuppliers.contains(supplierName)) {
-                        selectedSuppliers.add(supplierName);
-                    }
-                } else {
-                    selectedSuppliers.remove(supplierName);
-                }
-                updateSupplierLabel.run();
-            });
-            suppliers.getItems().add(item);
-        }
-        updateSupplierLabel.run();
+        supplierNames.sort(String.CASE_INSENSITIVE_ORDER);
+        SupplierPicker suppliers = new SupplierPicker(supplierNames, selectedSuppliers);
 
         ToggleGroup prescriptionOptionsGroup = new ToggleGroup();
         RadioButton prescriptionRequired = new RadioButton(Localization.text("Kê đơn"));
@@ -4991,7 +5060,7 @@ public class PageRenderer {
             try {
                 List<String> values = productFormValues(
                         code, name, category, dosageForm, unit, price, prescriptionRequired, active,
-                        selectedSuppliers, minimumAge, oldValues);
+                        suppliers.selectedSuppliers(), minimumAge, oldValues);
                 String validationError = validateProductForm(module, existingRow, values);
                 if (validationError != null) {
                     validationMessage.setText(Localization.text(validationError));
@@ -5015,15 +5084,15 @@ public class PageRenderer {
                 .filter(ButtonType.OK::equals)
                 .map(ignored -> productFormValues(
                         code, name, category, dosageForm, unit, price, prescriptionRequired, active,
-                        selectedSuppliers, minimumAge, oldValues));
+                        suppliers.selectedSuppliers(), minimumAge, oldValues));
     }
 
     private List<String> productFormValues(
             TextField code,
             TextField name,
             ComboBox<String> category,
-            ComboBox<String> dosageForm,
-            ComboBox<String> unit,
+            SearchableChoiceField dosageForm,
+            SearchableChoiceField unit,
             TextField price,
             RadioButton prescriptionRequired,
             RadioButton active,
@@ -5038,8 +5107,8 @@ public class PageRenderer {
                 code.getText().trim(),
                 name.getText().trim(),
                 category.getValue() == null ? "" : category.getValue(),
-                productChoiceValue(dosageForm),
-                productChoiceValue(unit),
+                dosageForm.value(),
+                unit.value(),
                 priceVnd.toPlainString(),
                 prescriptionRequired.isSelected() ? "Yes" : "No",
                 active.isSelected() ? "ACTIVE" : "INACTIVE",
@@ -5126,44 +5195,32 @@ public class PageRenderer {
         return new HBox(4, marker, hint);
     }
 
-    private ComboBox<String> productChoiceField(
+    private SearchableChoiceField productChoiceField(
             List<String> options, String initialValue, String prompt) {
-        ComboBox<String> field = new ComboBox<>(FXCollections.observableArrayList(options));
-        field.setEditable(true);
-        field.setMaxWidth(Double.MAX_VALUE);
-        field.setPromptText(Localization.text(prompt));
-        field.setConverter(new StringConverter<>() {
-            @Override
-            public String toString(String value) {
-                return value == null ? "" : Localization.productText(value);
-            }
-
-            @Override
-            public String fromString(String value) {
-                return options.stream()
-                        .filter(option -> option.equalsIgnoreCase(value)
-                                || Localization.productText(option).equalsIgnoreCase(value))
-                        .findFirst()
-                        .orElse(value);
-            }
-        });
-        String selection = options.stream()
-                .filter(option -> option.equalsIgnoreCase(initialValue)
-                        || Localization.productText(option).equalsIgnoreCase(initialValue))
-                .findFirst()
-                .orElse(initialValue);
-        field.setValue(selection);
-        field.getEditor().setText(Localization.productText(selection));
-        return field;
+        return new SearchableChoiceField(options, initialValue, prompt, true);
     }
 
-    private String productChoiceValue(ComboBox<String> field) {
-        String value = field.getEditor().getText().trim();
-        return field.getItems().stream()
-                .filter(option -> option.equalsIgnoreCase(value)
-                        || Localization.productText(option).equalsIgnoreCase(value))
-                .findFirst()
-                .orElse(value);
+    static List<String> productChoiceOptions(
+            List<String> predefinedOptions,
+            List<ModuleRow> existingProducts,
+            int valueIndex,
+            String currentValue) {
+        Map<String, String> options = new LinkedHashMap<>();
+        predefinedOptions.forEach(option -> addProductChoiceOption(options, option));
+        for (ModuleRow product : existingProducts) {
+            if (product.values().size() > valueIndex) {
+                addProductChoiceOption(options, product.values().get(valueIndex));
+            }
+        }
+        addProductChoiceOption(options, currentValue);
+        return List.copyOf(options.values());
+    }
+
+    private static void addProductChoiceOption(Map<String, String> options, String value) {
+        String option = value == null ? "" : value.trim();
+        if (!option.isEmpty()) {
+            options.putIfAbsent(normalizeProductSearch(option), option);
+        }
     }
 
     private void restrictUsdAmountInput(TextField field) {

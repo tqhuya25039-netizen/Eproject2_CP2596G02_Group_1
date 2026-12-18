@@ -51,7 +51,7 @@ import java.util.UUID;
 import java.util.stream.Collectors;
 
 /**
- * Maps the feature screens to the normalized tables in 01_schema_nkp_db.sql.
+ * Maps the feature screens to the normalized tables in 01_nkp_db.sql.
  * The application deliberately does not own schema creation or demo business data.
  */
 public final class RelationalFeatureModuleDAO implements FeatureModuleDAO, InventoryWorkflowDAO {

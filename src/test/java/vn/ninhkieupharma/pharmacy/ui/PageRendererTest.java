@@ -100,6 +100,40 @@ class PageRendererTest {
     }
 
     @Test
+    void supplierProductLookupMatchesExactSupplierNamesWithoutVietnameseAccents() {
+        String supplierNames = "Công ty An Bình | An Bình Logistics";
+
+        assertTrue(PageRenderer.productSuppliedBySupplier(supplierNames, "cong ty an binh"));
+        assertFalse(PageRenderer.productSuppliedBySupplier(supplierNames, "An Bình Logistics Plus"));
+        assertFalse(PageRenderer.productSuppliedBySupplier(supplierNames, "Không liên quan"));
+    }
+
+    @Test
+    void searchableChoiceFieldsKeepCustomDosageAndUnitValuesButRejectUnknownCategories() {
+        List<String> options = List.of("Viên nén", "Viên nang");
+
+        assertEquals("Viên nén",
+                SearchableChoiceField.resolveValue(options, "vien nen", false));
+        assertNull(SearchableChoiceField.resolveValue(options, "tự nhập", false));
+        assertEquals("tự nhập",
+                SearchableChoiceField.resolveValue(options, " tự nhập ", true));
+    }
+
+    @Test
+    void productChoiceSuggestionsIncludeDistinctValuesSavedOnExistingProducts() {
+        ModuleRow savedProduct = new ModuleRow(
+                UUID.randomUUID(),
+                List.of("SP0001", "Sản phẩm", "Danh mục", "Dạng tự nhập", "Đơn vị tự nhập"));
+
+        assertEquals(
+                List.of("Viên nén", "Dạng tự nhập"),
+                PageRenderer.productChoiceOptions(List.of("Viên nén"), List.of(savedProduct), 3, ""));
+        assertEquals(
+                List.of("Viên", "Đơn vị tự nhập"),
+                PageRenderer.productChoiceOptions(List.of("Viên"), List.of(savedProduct), 4, ""));
+    }
+
+    @Test
     void checkoutPrefillsOnlyUnusedPhoneNumberSearches() {
         ModuleRow customer = new ModuleRow(UUID.randomUUID(), List.of("Mai", "0912345678"));
         List<ModuleRow> customers = List.of(customer);

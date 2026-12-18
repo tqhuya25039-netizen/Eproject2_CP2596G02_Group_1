@@ -52,8 +52,7 @@
                 <directory>environment</directory>
                 <targetPath>database</targetPath>
                 <includes>
-                    <include>01_schema_nkp_db.sql</include>
-                    <include>02_seed_nkp_db.sql</include>
+                    <include>01_nkp_db.sql</include>
                 </includes>
             </resource>
         </resources>
