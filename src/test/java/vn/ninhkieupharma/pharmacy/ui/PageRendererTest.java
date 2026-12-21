@@ -24,6 +24,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PageRendererTest {
     @Test
+    void requiredFieldsAreMarkedForGenericCreateAndEditForms() {
+        assertTrue(PageRenderer.isRequiredFormField("UC-02", 3));
+        assertFalse(PageRenderer.isRequiredFormField("UC-02", 4));
+        assertTrue(PageRenderer.isRequiredFormField("UC-03", 2));
+        assertFalse(PageRenderer.isRequiredFormField("UC-03", 4));
+        assertTrue(PageRenderer.isRequiredFormField("UC-04", 2));
+        assertFalse(PageRenderer.isRequiredFormField("UC-04", 3));
+        assertTrue(PageRenderer.isRequiredFormField("UC-07", 0));
+        assertTrue(PageRenderer.isRequiredFormField("UC-09", 0));
+        assertTrue(PageRenderer.isRequiredFormField("UC-09", 1));
+        assertFalse(PageRenderer.isRequiredFormField("UC-09", 2));
+    }
+
+    @Test
     void countsCompletedShiftsFromTheWorkHoursReport() {
         assertEquals(3, PageRenderer.completedShiftCount("3/5 ca (Phủ 60.0%)"));
         assertEquals(0, PageRenderer.completedShiftCount("0/0 ca (Phủ 0.0%)"));
@@ -117,6 +131,15 @@ class PageRendererTest {
         assertNull(SearchableChoiceField.resolveValue(options, "tự nhập", false));
         assertEquals("tự nhập",
                 SearchableChoiceField.resolveValue(options, " tự nhập ", true));
+    }
+
+    @Test
+    void productSupplierSelectionUsesOnlyTheFirstLegacySupplier() {
+        assertEquals("Công ty An Bình", PageRenderer.singleSupplierValue(
+                "Công ty An Bình | An Bình Logistics"));
+        assertEquals("Công ty An Bình", PageRenderer.singleSupplierValue("  Công ty An Bình  "));
+        assertEquals("", PageRenderer.singleSupplierValue(" | "));
+        assertEquals("", PageRenderer.singleSupplierValue(null));
     }
 
     @Test

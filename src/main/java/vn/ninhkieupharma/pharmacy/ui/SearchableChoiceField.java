@@ -1,12 +1,13 @@
 package vn.ninhkieupharma.pharmacy.ui;
 
 import javafx.scene.layout.VBox;
+import javafx.beans.property.StringProperty;
 import vn.ninhkieupharma.pharmacy.common.service.Localization;
 
 import java.util.List;
 
 final class SearchableChoiceField extends VBox {
-    private final List<String> options;
+    private List<String> options;
     private final boolean allowCustomValues;
     private final SearchableSuggestions<String> suggestions;
     private String value;
@@ -26,6 +27,16 @@ final class SearchableChoiceField extends VBox {
 
     String value() {
         return value == null ? "" : value;
+    }
+
+    StringProperty textProperty() {
+        return suggestions.textProperty();
+    }
+
+    void setOptions(List<String> options) {
+        this.options = List.copyOf(options);
+        suggestions.setItems(this.options);
+        updateValueFromInput(suggestions.textProperty().get());
     }
 
     private void selectOption(String option) {

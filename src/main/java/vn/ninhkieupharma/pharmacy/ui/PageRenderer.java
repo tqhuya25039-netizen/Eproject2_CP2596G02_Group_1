@@ -340,18 +340,11 @@ public class PageRenderer {
             List<Number> latestPeriodTotals) {
     }
 
-    private record ProductFilterOption(String value, String label) {
-        @Override
-        public String toString() {
-            return label;
-        }
-    }
-
     private record ProductFilters(
             GridPane container,
             List<Integer> columnIndexes,
             List<Node> fields,
-            Map<Integer, ComboBox<ProductFilterOption>> selectors,
+            Map<Integer, SearchableChoiceField> selectors,
             TextField minimumPrice,
             TextField maximumPrice) {
     }
@@ -516,6 +509,10 @@ public class PageRenderer {
                                     renderedTable.filteredRows(), search, capturedFilters));
                 } else if (field instanceof ComboBox<?> comboBox) {
                     comboBox.valueProperty().addListener(
+                            (observable, oldValue, newValue) -> applyProductFilters(
+                                    renderedTable.filteredRows(), search, capturedFilters));
+                } else if (field instanceof SearchableChoiceField choiceField) {
+                    choiceField.textProperty().addListener(
                             (observable, oldValue, newValue) -> applyProductFilters(
                                     renderedTable.filteredRows(), search, capturedFilters));
                 }
@@ -2510,7 +2507,7 @@ public class PageRenderer {
 
         List<Integer> columnIndexes = new ArrayList<>();
         List<Node> fields = new ArrayList<>();
-        Map<Integer, ComboBox<ProductFilterOption>> selectors = new LinkedHashMap<>();
+        Map<Integer, SearchableChoiceField> selectors = new LinkedHashMap<>();
         TextField minimumPrice = null;
         TextField maximumPrice = null;
         for (int index = 0; index < module.columns().size(); index++) {
@@ -2531,7 +2528,7 @@ public class PageRenderer {
             }
             Node field;
             if (List.of(2, 3, 4, 6, 7, 8).contains(index)) {
-                ComboBox<ProductFilterOption> selector = createProductChoiceFilter(index, products);
+                SearchableChoiceField selector = createProductChoiceFilter(index, products);
                 selectors.put(index, selector);
                 field = selector;
             } else {
@@ -2549,16 +2546,13 @@ public class PageRenderer {
                 minimumPrice, maximumPrice);
     }
 
-    private ComboBox<ProductFilterOption> createProductChoiceFilter(
+    private SearchableChoiceField createProductChoiceFilter(
             int columnIndex, List<ModuleRow> products) {
-        ComboBox<ProductFilterOption> filter = new ComboBox<>();
-        filter.getItems().setAll(productFilterOptions(columnIndex, products));
-        filter.setPromptText(productFilterFieldLabel(columnIndex));
+        SearchableChoiceField filter = new SearchableChoiceField(
+                productFilterOptions(columnIndex, products), "", productFilterFieldLabel(columnIndex), true);
         filter.setMinWidth(90);
         filter.setPrefWidth(140);
         filter.setMaxWidth(Double.MAX_VALUE);
-        filter.getStyleClass().add("filter-input");
-        filter.getSelectionModel().selectFirst();
         return filter;
     }
 
@@ -2574,7 +2568,7 @@ public class PageRenderer {
         });
     }
 
-    private List<ProductFilterOption> productFilterOptions(int columnIndex, List<ModuleRow> products) {
+    private List<String> productFilterOptions(int columnIndex, List<ModuleRow> products) {
         List<String> values = switch (columnIndex) {
             case 6 -> List.of("Yes", "No");
             case 7 -> List.of("ACTIVE", "INACTIVE");
@@ -2586,24 +2580,12 @@ public class PageRenderer {
                     .sorted(String.CASE_INSENSITIVE_ORDER)
                     .toList();
         };
-        List<ProductFilterOption> options = new ArrayList<>();
-        options.add(new ProductFilterOption("", productFilterFieldLabel(columnIndex)));
-        values.stream()
-                .map(value -> new ProductFilterOption(value, Localization.productText(value)))
-                .forEach(options::add);
-        return List.copyOf(options);
+        return List.copyOf(values);
     }
 
     private void refreshProductFilterOptions(ProductFilters filters, List<ModuleRow> products) {
-        filters.selectors().forEach((columnIndex, selector) -> {
-            ProductFilterOption current = selector.getValue();
-            selector.getItems().setAll(productFilterOptions(columnIndex, products));
-            ProductFilterOption matching = selector.getItems().stream()
-                    .filter(option -> current != null && option.value().equals(current.value()))
-                    .findFirst()
-                    .orElse(selector.getItems().get(0));
-            selector.getSelectionModel().select(matching);
-        });
+        filters.selectors().forEach((columnIndex, selector) ->
+                selector.setOptions(productFilterOptions(columnIndex, products)));
     }
 
     private TextField createProductFilterField(String prompt) {
@@ -2652,8 +2634,8 @@ public class PageRenderer {
     }
 
     private String productFilterValue(Node field) {
-        if (field instanceof ComboBox<?> comboBox && comboBox.getValue() instanceof ProductFilterOption option) {
-            return option.value();
+        if (field instanceof SearchableChoiceField choiceField) {
+            return choiceField.value();
         }
         return inputValue(field);
     }
@@ -4617,8 +4599,8 @@ public class PageRenderer {
         fields.setHgap(16);
         fields.setVgap(12);
         fields.setPadding(new Insets(12, 16, 8, 16));
-        addCustomerField(fields, 0, "Mã vị trí", code);
-        addCustomerField(fields, 1, "Tên vị trí", name);
+        addCustomerField(fields, 0, requiredFieldLabel("Mã vị trí", code), code);
+        addCustomerField(fields, 1, requiredFieldLabel("Tên vị trí", name), name);
         addCustomerField(fields, 2, "Mô tả", description);
         addCustomerField(fields, 3, "Trạng thái", status);
 
@@ -4732,7 +4714,7 @@ public class PageRenderer {
                 input.setDisable(true);
             }
             Node label;
-            if (isRequiredCatalogField(module.id(), index)) {
+            if (isRequiredFormField(module.id(), index)) {
                 label = requiredFieldLabel(fieldLabels.get(index), input);
             } else {
                 Label optionalLabel = new Label(fieldLabels.get(index));
@@ -4944,9 +4926,6 @@ public class PageRenderer {
         minimumAge.getStyleClass().add("form-spinner");
         minimumAge.getEditor().getStyleClass().add("spinner-editor");
 
-        ComboBox<String> category = new ComboBox<>();
-        category.setMaxWidth(Double.MAX_VALUE);
-        category.setPromptText(Localization.text("Chọn danh mục"));
         List<String> categoryNames = new ArrayList<>();
         ModuleDefinition categoriesModule = moduleDefinition("UC-07");
         for (ModuleRow row : featureServices.forModule(categoriesModule).findAll(categoriesModule)) {
@@ -4958,36 +4937,26 @@ public class PageRenderer {
         if (!oldCategory.isBlank() && !categoryNames.contains(oldCategory)) {
             categoryNames.add(oldCategory);
         }
-        category.getItems().setAll(categoryNames);
-        category.getSelectionModel().select(oldCategory);
+        SearchableChoiceField category = new SearchableChoiceField(
+                categoryNames, oldCategory, "Chọn hoặc tìm danh mục", false);
 
-        List<String> selectedSuppliers = new ArrayList<>();
-        String oldSupplierValue = productValue(oldValues, 8);
-        if (!oldSupplierValue.isBlank()) {
-            for (String supplier : oldSupplierValue.split("\\s*\\|\\s*")) {
-                String trimmed = supplier.trim();
-                if (!trimmed.isEmpty() && !selectedSuppliers.contains(trimmed)) {
-                    selectedSuppliers.add(trimmed);
-                }
-            }
-        }
+        String oldSupplierValue = singleSupplierValue(productValue(oldValues, 8));
         ModuleDefinition suppliersModule = moduleDefinition("UC-09");
         List<ModuleRow> supplierRows =
                 featureServices.forModule(suppliersModule).findAll(suppliersModule);
         List<String> supplierNames = new ArrayList<>();
         for (ModuleRow row : supplierRows) {
             if (row.values().size() >= 6
-                    && (isActiveOption(row.values().get(5)) || selectedSuppliers.contains(row.values().get(1)))) {
+                    && (isActiveOption(row.values().get(5)) || oldSupplierValue.equals(row.values().get(1)))) {
                 supplierNames.add(row.values().get(1));
             }
         }
-        for (String selected : selectedSuppliers) {
-            if (!supplierNames.contains(selected)) {
-                supplierNames.add(selected);
-            }
+        if (!oldSupplierValue.isBlank() && !supplierNames.contains(oldSupplierValue)) {
+            supplierNames.add(oldSupplierValue);
         }
         supplierNames.sort(String.CASE_INSENSITIVE_ORDER);
-        SupplierPicker suppliers = new SupplierPicker(supplierNames, selectedSuppliers);
+        SearchableChoiceField supplier = new SearchableChoiceField(
+                supplierNames, oldSupplierValue, "Chọn hoặc tìm nhà cung cấp", false);
 
         ToggleGroup prescriptionOptionsGroup = new ToggleGroup();
         RadioButton prescriptionRequired = new RadioButton(Localization.text("Kê đơn"));
@@ -5020,7 +4989,7 @@ public class PageRenderer {
         fields.setVgap(12);
         fields.setPadding(new Insets(12, 0, 8, 0));
         Node[] inputs = {
-                code, name, category, dosageForm, unit, price, prescriptionOptions, statusOptions, suppliers, minimumAge
+                code, name, category, dosageForm, unit, price, prescriptionOptions, statusOptions, supplier, minimumAge
         };
         for (int index = 0; index < inputs.length; index++) {
             String labelText = Localization.text(module.formFields().get(index));
@@ -5060,7 +5029,7 @@ public class PageRenderer {
             try {
                 List<String> values = productFormValues(
                         code, name, category, dosageForm, unit, price, prescriptionRequired, active,
-                        suppliers.selectedSuppliers(), minimumAge, oldValues);
+                        supplier, minimumAge, oldValues);
                 String validationError = validateProductForm(module, existingRow, values);
                 if (validationError != null) {
                     validationMessage.setText(Localization.text(validationError));
@@ -5084,19 +5053,19 @@ public class PageRenderer {
                 .filter(ButtonType.OK::equals)
                 .map(ignored -> productFormValues(
                         code, name, category, dosageForm, unit, price, prescriptionRequired, active,
-                        suppliers.selectedSuppliers(), minimumAge, oldValues));
+                        supplier, minimumAge, oldValues));
     }
 
     private List<String> productFormValues(
             TextField code,
             TextField name,
-            ComboBox<String> category,
+            SearchableChoiceField category,
             SearchableChoiceField dosageForm,
             SearchableChoiceField unit,
             TextField price,
             RadioButton prescriptionRequired,
             RadioButton active,
-            List<String> selectedSuppliers,
+            SearchableChoiceField supplier,
             Spinner<Integer> minimumAge,
             List<String> oldValues) {
         BigDecimal priceUsd = RelationalFeatureModuleDAO.parseUnitPrice(price.getText());
@@ -5106,13 +5075,13 @@ public class PageRenderer {
         return List.of(
                 code.getText().trim(),
                 name.getText().trim(),
-                category.getValue() == null ? "" : category.getValue(),
+                category.value(),
                 dosageForm.value(),
                 unit.value(),
                 priceVnd.toPlainString(),
                 prescriptionRequired.isSelected() ? "Yes" : "No",
                 active.isSelected() ? "ACTIVE" : "INACTIVE",
-                String.join(" | ", selectedSuppliers),
+                supplier.value(),
                 minimumAge.getValue().toString(),
                 productValue(oldValues, 10),
                 "");
@@ -5166,9 +5135,12 @@ public class PageRenderer {
         return field;
     }
 
-    private static boolean isRequiredCatalogField(String moduleId, int index) {
-        return "UC-07".equals(moduleId) && index == 0
-                || "UC-09".equals(moduleId) && index == 1;
+    static boolean isRequiredFormField(String moduleId, int index) {
+        return "UC-02".equals(moduleId) && index <= 3
+                || "UC-03".equals(moduleId) && index <= 3
+                || "UC-04".equals(moduleId) && index <= 2
+                || "UC-07".equals(moduleId) && index == 0
+                || "UC-09".equals(moduleId) && index <= 1;
     }
 
     private static Label catalogFieldLabel(String labelText, Node input) {
@@ -5180,19 +5152,20 @@ public class PageRenderer {
 
     private static Node requiredFieldLabel(String labelText, Node input) {
         Label label = catalogFieldLabel(labelText, input);
+        return new HBox(3, label, requiredMarker());
+    }
+
+    private static Label requiredMarker() {
         Label marker = new Label("*");
         marker.getStyleClass().add("required-marker");
         marker.setTextFill(javafx.scene.paint.Color.web("#B91C1C"));
-        return new HBox(3, label, marker);
+        return marker;
     }
 
     private static Node supplierContactRequirementHint() {
-        Label marker = new Label("*");
-        marker.getStyleClass().add("required-marker");
-        marker.setTextFill(javafx.scene.paint.Color.web("#B91C1C"));
         Label hint = new Label(Localization.text("Nhà cung cấp cần có ít nhất số điện thoại hoặc email."));
         hint.getStyleClass().add("helper-text");
-        return new HBox(4, marker, hint);
+        return new HBox(4, requiredMarker(), hint);
     }
 
     private SearchableChoiceField productChoiceField(
@@ -5288,6 +5261,17 @@ public class PageRenderer {
         return values.size() > index ? values.get(index) : "";
     }
 
+    static String singleSupplierValue(String supplierValue) {
+        if (supplierValue == null || supplierValue.isBlank()) {
+            return "";
+        }
+        return java.util.Arrays.stream(supplierValue.split("\\s*\\|\\s*"))
+                .map(String::trim)
+                .filter(value -> !value.isEmpty())
+                .findFirst()
+                .orElse("");
+    }
+
     private boolean isActiveOption(String value) {
         return "ACTIVE".equalsIgnoreCase(value)
                 || "Active".equalsIgnoreCase(value)
@@ -5340,7 +5324,11 @@ public class PageRenderer {
         addCustomerProfileFields(fields, name, phone, email, dateOfBirth);
         addCustomerField(fields, 3, "Chất dị ứng", allergies);
         addCustomerField(fields, 4, "Trạng thái", new VBox(8, blocked, archived));
-        addCustomerField(fields, 5, formFieldLabel(Localization.text("Lý do hạn chế"), reason), reason);
+        Label reasonLabel = catalogFieldLabel(Localization.text("Lý do hạn chế"), reason);
+        Label reasonMarker = requiredMarker();
+        reasonMarker.visibleProperty().bind(blocked.selectedProperty());
+        reasonMarker.managedProperty().bind(blocked.selectedProperty());
+        addCustomerField(fields, 5, new HBox(3, reasonLabel, reasonMarker), reason);
         if (!oldValues.isEmpty()) {
             String points = NumberFormat.getIntegerInstance(Localization.isEnglish()
                             ? Locale.US : Locale.forLanguageTag("vi-VN"))
@@ -5485,7 +5473,7 @@ public class PageRenderer {
 
     private void addCustomerProfileFields(GridPane fields, TextField name, TextField phone, TextField email,
                                           CustomerBirthDateFields dateOfBirth) {
-        addCustomerField(fields, 0, formFieldLabel(Localization.text("Họ và tên"), name), name);
+        addCustomerField(fields, 0, requiredFieldLabel(Localization.text("Họ và tên"), name), name);
 
         VBox phoneInput = customerLabeledInput(Localization.text("Điện thoại"), phone);
         VBox emailInput = customerLabeledInput(Localization.text("Email"), email);
@@ -5493,7 +5481,7 @@ public class PageRenderer {
         HBox.setHgrow(emailInput, Priority.ALWAYS);
         HBox contacts = new HBox(10, phoneInput, emailInput);
         addCustomerField(fields, 1,
-                formFieldLabel(Localization.text("Điện thoại hoặc email"), phone), contacts);
+                requiredFieldLabel(Localization.text("Điện thoại hoặc email"), phone), contacts);
         addCustomerField(fields, 2, "Ngày sinh", dateOfBirth.container());
     }
 
@@ -5792,7 +5780,10 @@ public class PageRenderer {
 
     private void addPromotionField(GridPane grid, int row, String labelText, Node input) {
         String localizedLabel = Localization.text(labelText);
-        grid.add(formFieldLabel(localizedLabel, input), 0, row);
+        Node label = row <= 7
+                ? requiredFieldLabel(localizedLabel, input)
+                : formFieldLabel(localizedLabel, input);
+        grid.add(label, 0, row);
         grid.add(input, 1, row);
         GridPane.setHgrow(input, Priority.ALWAYS);
         if (input instanceof TextField textField) {
@@ -5811,8 +5802,8 @@ public class PageRenderer {
         rate.getStyleClass().add("text-input");
         Button remove = new Button(Localization.text("Xóa bậc"));
         remove.getStyleClass().add("button-secondary");
-        VBox thresholdField = new VBox(4, formFieldLabel(thresholdLabel, threshold), threshold);
-        VBox rateField = new VBox(4, formFieldLabel(rateLabel, rate), rate);
+        VBox thresholdField = new VBox(4, requiredFieldLabel(thresholdLabel, threshold), threshold);
+        VBox rateField = new VBox(4, requiredFieldLabel(rateLabel, rate), rate);
         HBox row = new HBox(8, thresholdField, rateField, remove);
         row.setAlignment(Pos.BOTTOM_LEFT);
         HBox.setHgrow(thresholdField, Priority.ALWAYS);
@@ -5940,8 +5931,7 @@ public class PageRenderer {
             if (existingRow != null) {
                 input.setText(existingRow.values().get(index));
             }
-            Label label = new Label(module.formFields().get(index));
-            label.getStyleClass().add("field-label");
+            Node label = requiredFieldLabel(module.formFields().get(index), input);
             fields.add(label, 0, index);
             fields.add(input, 1, index);
             GridPane.setHgrow(input, Priority.ALWAYS);
@@ -5972,8 +5962,9 @@ public class PageRenderer {
             passwordVisibilityButton.setText(Localization.text(showPassword ? "Ẩn" : "Hiện"));
             (showPassword ? visiblePassword : password).requestFocus();
         });
-        Label passwordLabel = new Label(passwordLabelText);
-        passwordLabel.getStyleClass().add("field-label");
+        Node passwordLabel = existingRow == null
+                ? requiredFieldLabel(passwordLabelText, passwordFields)
+                : catalogFieldLabel(passwordLabelText, passwordFields);
         HBox passwordEntry = new HBox(8, passwordFields, passwordVisibilityButton);
         HBox.setHgrow(passwordFields, Priority.ALWAYS);
         fields.add(passwordLabel, 0, 5);

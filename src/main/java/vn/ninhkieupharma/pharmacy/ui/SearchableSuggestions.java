@@ -20,6 +20,7 @@ import java.util.function.Function;
 
 final class SearchableSuggestions<T> extends VBox {
     private final TextField search = new TextField();
+    private final javafx.collections.ObservableList<T> items;
     private final FilteredList<T> filteredItems;
     private final ListView<T> suggestions;
     private final Popup popup = new Popup();
@@ -39,7 +40,8 @@ final class SearchableSuggestions<T> extends VBox {
         this.graphicFactory = graphicFactory;
         this.onSelected = onSelected;
         this.closeOnSelection = closeOnSelection;
-        filteredItems = new FilteredList<>(FXCollections.observableArrayList(items), item -> true);
+        this.items = FXCollections.observableArrayList(items);
+        filteredItems = new FilteredList<>(this.items, item -> true);
 
         search.setPromptText(Localization.text(prompt));
         search.setAccessibleText(Localization.text(prompt));
@@ -133,6 +135,11 @@ final class SearchableSuggestions<T> extends VBox {
     }
 
     void refreshSuggestions() {
+        suggestions.refresh();
+    }
+
+    void setItems(List<T> items) {
+        this.items.setAll(items);
         suggestions.refresh();
     }
 
