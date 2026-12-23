@@ -55,8 +55,12 @@ import javafx.scene.control.TextArea;
 import javafx.scene.control.TextField;
 import javafx.scene.control.TextFormatter;
 import javafx.scene.control.TextInputControl;
+import javafx.scene.control.Toggle;
 import javafx.scene.control.ToggleGroup;
 import javafx.scene.control.Tooltip;
+import javafx.scene.input.KeyCode;
+import javafx.scene.input.KeyEvent;
+import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.ColumnConstraints;
 import javafx.scene.layout.GridPane;
@@ -349,6 +353,58 @@ public class PageRenderer {
             TextField maximumPrice) {
     }
 
+    static final class ProductRadioFilter extends VBox {
+        private final ToggleGroup options = new ToggleGroup();
+
+        ProductRadioFilter(String label, List<String> values) {
+            Label heading = new Label(Localization.text(label));
+            HBox choices = new HBox(8);
+            choices.setAlignment(Pos.CENTER_LEFT);
+            for (String value : values) {
+                RadioButton option = new RadioButton(productFilterOptionText(value));
+                option.setToggleGroup(options);
+                option.setUserData(value);
+                option.addEventFilter(MouseEvent.MOUSE_PRESSED, event -> {
+                    if (option.isSelected()) {
+                        options.selectToggle(null);
+                        event.consume();
+                    }
+                });
+                option.addEventFilter(KeyEvent.KEY_PRESSED, event -> {
+                    if (event.getCode() == KeyCode.SPACE && option.isSelected()) {
+                        options.selectToggle(null);
+                        event.consume();
+                    }
+                });
+                choices.getChildren().add(option);
+            }
+            getChildren().addAll(heading, choices);
+        }
+
+        String value() {
+            Toggle selected = options.getSelectedToggle();
+            return selected == null ? "" : selected.getUserData().toString();
+        }
+
+        private void setOnChange(Runnable action) {
+            options.selectedToggleProperty().addListener(
+                    (observable, oldValue, newValue) -> action.run());
+        }
+    }
+
+    private static String productFilterOptionText(String value) {
+        if (Localization.isEnglish()) {
+            return Localization.productText(value);
+        }
+        return switch (value) {
+            case "Yes" -> "Có";
+            case "No" -> "Không";
+            case "ACTIVE" -> Localization.text("Đang hoạt động");
+            case "INACTIVE" -> Localization.text("Ngừng hoạt động");
+            default -> Localization.productText(value);
+        };
+    }
+
     private record InventoryFilters(
             VBox container,
             DatePicker movementFrom,
@@ -515,6 +571,9 @@ public class PageRenderer {
                     choiceField.textProperty().addListener(
                             (observable, oldValue, newValue) -> applyProductFilters(
                                     renderedTable.filteredRows(), search, capturedFilters));
+                } else if (field instanceof ProductRadioFilter radioFilter) {
+                    radioFilter.setOnChange(() -> applyProductFilters(
+                            renderedTable.filteredRows(), search, capturedFilters));
                 }
             });
             capturedFilters.minimumPrice().textProperty().addListener(
@@ -2527,7 +2586,10 @@ public class PageRenderer {
                 continue;
             }
             Node field;
-            if (List.of(2, 3, 4, 6, 7, 8).contains(index)) {
+            if (index == 6 || index == 7) {
+                field = new ProductRadioFilter(
+                        productFilterFieldLabel(index), productFilterOptions(index, products));
+            } else if (List.of(2, 3, 4, 8).contains(index)) {
                 SearchableChoiceField selector = createProductChoiceFilter(index, products);
                 selectors.put(index, selector);
                 field = selector;
@@ -2637,6 +2699,9 @@ public class PageRenderer {
         if (field instanceof SearchableChoiceField choiceField) {
             return choiceField.value();
         }
+        if (field instanceof ProductRadioFilter radioFilter) {
+            return radioFilter.value();
+        }
         return inputValue(field);
     }
 
@@ -2677,10 +2742,21 @@ public class PageRenderer {
             return false;
         }
         for (int index = 0; index < columnQueries.size(); index++) {
-            String query = normalizeProductSearch(columnQueries.get(index));
+            String rawQuery = columnQueries.get(index);
+            String query = normalizeProductSearch(rawQuery);
+            if (query.isBlank()) {
+                continue;
+            }
+            if (index == 6 || index == 7) {
+                if (!normalizeProductFilterValue(index, rawQuery)
+                        .equals(normalizeProductFilterValue(index, values.get(index)))) {
+                    return false;
+                }
+                continue;
+            }
             String cellValue = normalizeProductSearch(values.get(index) + " " + Localization.text(values.get(index))
                     + " " + Localization.productText(values.get(index)));
-            if (!query.isBlank() && !cellValue.contains(query)) {
+            if (!cellValue.contains(query)) {
                 return false;
             }
         }
@@ -2688,6 +2764,25 @@ public class PageRenderer {
         BigDecimal price = new BigDecimal(values.get(5));
         return (minimumPrice == null || price.compareTo(minimumPrice) >= 0)
                 && (maximumPrice == null || price.compareTo(maximumPrice) <= 0);
+    }
+
+    private static String normalizeProductFilterValue(int columnIndex, String value) {
+        String normalized = normalizeProductSearch(value);
+        if (columnIndex == 6) {
+            return switch (normalized) {
+                case "yes", "true", "co" -> "yes";
+                case "no", "false", "khong" -> "no";
+                default -> normalized;
+            };
+        }
+        if (columnIndex == 7) {
+            return switch (normalized) {
+                case "active", "dang hoat dong" -> "active";
+                case "inactive", "ngung hoat dong" -> "inactive";
+                default -> normalized;
+            };
+        }
+        return normalized;
     }
 
     static String normalizeProductSearch(String value) {
@@ -4938,7 +5033,7 @@ public class PageRenderer {
             categoryNames.add(oldCategory);
         }
         SearchableChoiceField category = new SearchableChoiceField(
-                categoryNames, oldCategory, "Chọn hoặc tìm danh mục", false);
+                categoryNames, oldCategory, Localization.text("Chọn hoặc tìm danh mục"), false);
 
         String oldSupplierValue = singleSupplierValue(productValue(oldValues, 8));
         ModuleDefinition suppliersModule = moduleDefinition("UC-09");
@@ -4956,7 +5051,7 @@ public class PageRenderer {
         }
         supplierNames.sort(String.CASE_INSENSITIVE_ORDER);
         SearchableChoiceField supplier = new SearchableChoiceField(
-                supplierNames, oldSupplierValue, "Chọn hoặc tìm nhà cung cấp", false);
+                supplierNames, oldSupplierValue, Localization.text("Chọn hoặc tìm nhà cung cấp"), false);
 
         ToggleGroup prescriptionOptionsGroup = new ToggleGroup();
         RadioButton prescriptionRequired = new RadioButton(Localization.text("Kê đơn"));

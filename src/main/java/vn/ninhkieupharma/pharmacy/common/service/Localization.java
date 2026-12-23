@@ -1341,6 +1341,8 @@ public final class Localization {
                 "Tên nhà cung cấp bị trùng.", "A supplier name was entered more than once.",
                 "Ngày đại diện", "Date in Week",
                 "Vui lòng chọn một ngày bất kỳ trong tuần.", "Choose a date in the week.",
+                "Chọn hoặc tìm danh mục", "Choose or search for a category.",
+                "Chọn hoặc tìm nhà cung cấp", "Choose or search for a supplier.",
                 "Chọn hoặc nhập dạng bào chế", "Choose or enter a dosage form.",
                 "Chọn hoặc nhập đơn vị", "Choose or enter a unit.",
                 "Giờ bắt đầu phải sớm hơn giờ kết thúc.", "The start time must be before the end time.",

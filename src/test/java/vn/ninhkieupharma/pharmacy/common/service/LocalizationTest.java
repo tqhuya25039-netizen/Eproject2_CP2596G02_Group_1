@@ -228,6 +228,8 @@ class LocalizationTest {
             assertEquals("Medical Device", Localization.productText("Thiet bi y te"));
             assertEquals("Medical devices", Localization.productText("Dung cu y te"));
             assertEquals("Mother and baby products", Localization.productText("San pham me va be"));
+            assertEquals("Choose or search for a category.", Localization.text("Chọn hoặc tìm danh mục"));
+            assertEquals("Choose or search for a supplier.", Localization.text("Chọn hoặc tìm nhà cung cấp"));
             assertEquals("Blister Pack", Localization.productText("vi"));
             assertEquals("Box", Localization.productText("hop"));
             assertEquals("Bottle", Localization.productText("chai"));

@@ -1,5 +1,11 @@
 package vn.ninhkieupharma.pharmacy.ui;
 
+import javafx.application.Platform;
+import javafx.event.Event;
+import javafx.scene.control.RadioButton;
+import javafx.scene.layout.HBox;
+import javafx.scene.input.MouseButton;
+import javafx.scene.input.MouseEvent;
 import org.junit.jupiter.api.Test;
 import vn.ninhkieupharma.pharmacy.common.auth.UserRole;
 import org.junit.jupiter.api.io.TempDir;
@@ -15,6 +21,9 @@ import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -23,6 +32,47 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PageRendererTest {
+    @Test
+    void productRadioFilterAllowsClearingTheSelectedOption() throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        boolean ownsToolkit;
+        try {
+            Platform.startup(started::countDown);
+            ownsToolkit = true;
+        } catch (IllegalStateException alreadyStarted) {
+            started.countDown();
+            ownsToolkit = false;
+        }
+        try {
+            assertTrue(started.await(15, TimeUnit.SECONDS));
+            FutureTask<Void> scenario = new FutureTask<>(() -> {
+                PageRenderer.ProductRadioFilter filter =
+                        new PageRenderer.ProductRadioFilter("Status", List.of("ACTIVE", "INACTIVE"));
+                HBox choices = (HBox) filter.getChildren().get(1);
+                RadioButton active = (RadioButton) choices.getChildren().get(0);
+                RadioButton inactive = (RadioButton) choices.getChildren().get(1);
+
+                active.setSelected(true);
+                assertEquals("ACTIVE", filter.value());
+                inactive.setSelected(true);
+                assertFalse(active.isSelected());
+                assertEquals("INACTIVE", filter.value());
+                Event.fireEvent(inactive, new MouseEvent(
+                        MouseEvent.MOUSE_PRESSED, 0, 0, 0, 0, MouseButton.PRIMARY, 1,
+                        false, false, false, false, true, false, false,
+                        false, false, true, null));
+                assertEquals("", filter.value());
+                return null;
+            });
+            Platform.runLater(scenario);
+            scenario.get(15, TimeUnit.SECONDS);
+        } finally {
+            if (ownsToolkit) {
+                Platform.exit();
+            }
+        }
+    }
+
     @Test
     void requiredFieldsAreMarkedForGenericCreateAndEditForms() {
         assertTrue(PageRenderer.isRequiredFormField("UC-02", 3));
@@ -271,6 +321,9 @@ class PageRendererTest {
         ModuleRow product = new ModuleRow(UUID.randomUUID(),
                 List.of("SP0001", "Paracetamol 500mg", "Thuốc giảm đau", "Viên nén", "Vỉ",
                         "15000.00", "No", "ACTIVE", "Dược phẩm Hậu Giang", "0", "hidden ingredient", "NCC001=8000"));
+        ModuleRow inactiveProduct = new ModuleRow(UUID.randomUUID(),
+                List.of("SP0002", "Vitamin C", "Vitamin & khoáng chất", "Viên nén", "Hộp",
+                        "68000", "No", "INACTIVE", "Dược phẩm Hậu Giang", "0", "Vitamin C", "NCC001=40000"));
         List<String> columnQueries = List.of("", "para", "", "", "", "", "", "", "HẬU", "", "", "");
 
         assertTrue(PageRenderer.matchesProductFilters(
@@ -280,6 +333,12 @@ class PageRendererTest {
         assertFalse(PageRenderer.matchesProductFilters(
                 product, "", List.of("", "para", "", "", "", "", "", "INACTIVE", "", "", "", ""),
                 null, null));
+        assertTrue(PageRenderer.matchesProductFilters(
+                product, "", List.of("", "", "", "", "", "", "", "ACTIVE", "", "", "", ""), null, null));
+        assertFalse(PageRenderer.matchesProductFilters(
+                inactiveProduct, "", List.of("", "", "", "", "", "", "", "ACTIVE", "", "", "", ""), null, null));
+        assertTrue(PageRenderer.matchesProductFilters(
+                inactiveProduct, "", List.of("", "", "", "", "", "", "", "INACTIVE", "", "", "", ""), null, null));
         assertTrue(PageRenderer.matchesProductFilters(
                 product, "", List.of("", "", "", "", "", "", "No", "", "", "", "", ""), null, null));
         assertFalse(PageRenderer.matchesProductFilters(
